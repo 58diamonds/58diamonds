@@ -277,7 +277,8 @@ export interface Order {
   /** The VAT the order was sold with, set when it is paid. */
   vat_rate: number | null;
   vat_country: string | null;
-  vat_scheme: 'belgium' | 'oss' | 'export' | null;
+  /** 'intra' only on non-web invoices (lib/manual-invoices.ts). */
+  vat_scheme: 'belgium' | 'oss' | 'export' | 'intra' | null;
   payment_method: string | null;
   paid_at: string | null;
   carrier: string | null;
@@ -290,6 +291,10 @@ export interface Order {
   note: string | null;
   invoice_number: string | null;
   invoiced_at: string | null;
+  /** The invoice in onFact, which gives the invoice numbers (lib/onfact.ts). */
+  onfact_invoice_id?: number | null;
+  /** Why making the invoice in onFact failed; Admin > Orders can try again. */
+  onfact_error?: string | null;
   created_at: string;
   /** When the buyer ticked "I accept the terms" in the bag. */
   terms_accepted_at?: string | null;

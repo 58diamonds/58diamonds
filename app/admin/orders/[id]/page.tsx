@@ -65,6 +65,16 @@ export default function OrderAdmin() {
     } else setMessage('Saved.');
   }
 
+  async function retryInvoice() {
+    if (!(await askConfirm(`Make the invoice for order ${order!.number} in onFact now? If the last try said onFact did not answer, first check in onFact that this order has no invoice yet.`))) return;
+    setBusy(true);
+    const res = await adminFetch('/api/admin/invoice', { orderId: id }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
+    setBusy(false);
+    if (res.number) setMessage(`Invoice ${res.number} made in onFact${res.emailed ? ` and emailed to ${order!.email}` : '. The email to the client could not be sent; check the email settings'}.`);
+    else setMessage(`No invoice yet: ${String(res.error ?? 'unknown error')}`);
+    await load();
+  }
+
   async function downloadInvoice() {
     const { data } = await db.auth.getSession();
     const res = await fetch(`/api/invoice/${id}`, { headers: { authorization: `Bearer ${data.session?.access_token ?? ''}` } });
@@ -181,7 +191,21 @@ export default function OrderAdmin() {
               <p className="mt-3 text-sm">
                 Invoice {order.invoice_number} ·{' '}
                 <button onClick={downloadInvoice} className="underline underline-offset-4">Download PDF</button>
+                {order.onfact_error && <span className="mt-1 block text-xs text-[var(--color-danger,#a33)]">{order.onfact_error}</span>}
               </p>
+            )}
+            {order.paid_at && !order.invoice_number && (
+              <div className="mt-3 text-sm">
+                <p>
+                  <Badge tone="gold">No invoice yet</Badge>
+                </p>
+                {order.onfact_error && <p className="mt-2 text-xs text-[var(--color-stone)]">{order.onfact_error}</p>}
+                <div className="mt-2">
+                  <Button onClick={retryInvoice} disabled={busy}>
+                    Make invoice in onFact
+                  </Button>
+                </div>
+              </div>
             )}
             {order.stripe_payment_intent && (
               <a href={`https://dashboard.stripe.com/payments/${order.stripe_payment_intent}`} target="_blank" rel="noreferrer" className="mt-3 block text-sm underline underline-offset-4">

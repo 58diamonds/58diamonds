@@ -94,16 +94,6 @@ export default function InvoicesAdmin() {
     await load();
   }
 
-  async function checkConnection() {
-    setBusy('check');
-    const res = await adminFetch('/api/admin/onfact-check').catch((e: Error): Record<string, unknown> => ({ ok: false, error: e.message }));
-    setBusy(null);
-    if (!res.ok) return setMessage(`onFact is not reachable: ${String(res.error ?? 'unknown error')}`);
-    const count = typeof res.count === 'number' ? ` It has ${res.count} invoice${res.count === 1 ? '' : 's'}` : '';
-    const latest = res.latest ? `, the newest is ${String(res.latest)}` : '';
-    setMessage(`onFact is connected.${count}${latest}${count ? '.' : ''} Nothing was created.`);
-  }
-
   async function download(url: string, number: string) {
     const { data } = await db.auth.getSession();
     const res = await fetch(url, {
@@ -129,11 +119,6 @@ export default function InvoicesAdmin() {
         All invoices, website orders and non-web invoices together, with their onFact number, newest first. Website orders get their invoice automatically when
         they are paid. Non-web invoices are for sales outside the website (in person, to the trade).
       </Help>
-      <div className="mb-4">
-        <Button onClick={checkConnection} disabled={busy === 'check'}>
-          {busy === 'check' ? 'Checking\u2026' : 'Check onFact connection'}
-        </Button>
-      </div>
       {message && <p className="mb-4 text-sm">{message}</p>}
       {rows.length === 0 ? (
         <p className="text-sm text-[var(--color-stone)]">No invoices yet.</p>

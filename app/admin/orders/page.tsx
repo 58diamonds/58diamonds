@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { OrderStatusBadge } from '@/components/admin/orders';
-import { Badge, Help, Loading, PageTitle, inputCls } from '@/components/admin/ui';
+import { Badge, Button, Help, Loading, PageTitle, inputCls } from '@/components/admin/ui';
 import { formatDate, formatPrice } from '@/lib/format';
 import { getAdminDb } from '@/lib/supabase';
 import type { Order, OrderStatus } from '@/lib/types';
@@ -19,6 +20,7 @@ export default function OrdersAdmin() {
   const [orders, setOrders] = useState<(Order & { order_items: { title: string; quantity: number }[] })[] | null>(null);
   const [filter, setFilter] = useState('todo');
   const [query, setQuery] = useState('');
+  const router = useRouter();
 
   useEffect(() => {
     getAdminDb()
@@ -38,7 +40,11 @@ export default function OrdersAdmin() {
 
   return (
     <div>
-      <PageTitle title="Orders" />
+      <PageTitle title="Orders">
+        <Button tone="dark" onClick={() => router.push('/invoices/new')}>
+          Non web invoice
+        </Button>
+      </PageTitle>
       <Help>Paid orders appear here as soon as the payment is through. Open one to add the tracking number; the client gets an email with the link.</Help>
       <div className="mb-5 flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => (

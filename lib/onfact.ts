@@ -142,3 +142,24 @@ export async function markOnfactPaid(id: number, amount: number, currency: strin
   });
   return true;
 }
+
+/**
+ * Checks the connection without creating anything: reads the invoice list
+ * (one item) and returns how many invoices onFact has and the newest number.
+ */
+export async function checkOnfact(): Promise<{ ok: boolean; count: number | null; latest: string | null; error: string | null }> {
+  if (!onfactConfigured()) return { ok: false, count: null, latest: null, error: 'onFact is not connected: ONFACT_API_KEY and ONFACT_COMPANY_UUID are missing in Vercel.' };
+  try {
+    // Newest first; if onFact does not accept the sort, read without it.
+    let sorted = true;
+    const list = await call('/invoices.json?limit=1&order_by=id:descend').catch(() => {
+      sorted = false;
+      return call('/invoices.json?limit=1');
+    });
+    const items = Array.isArray(list.items) ? (list.items as Record<string, unknown>[]) : [];
+    const n = sorted ? items[0]?.number_formatted : null;
+    return { ok: true, count: typeof list.count === 'number' ? list.count : null, latest: typeof n === 'string' && n.trim() ? n.trim() : null, error: null };
+  } catch (e) {
+    return { ok: false, count: null, latest: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}

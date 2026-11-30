@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { brusselsDate, createOnfactInvoice, markOnfactPaid, onfactInvoice, OnfactRefused, totalMismatch } from './onfact';
+import { brusselsDate, checkOnfact, createOnfactInvoice, markOnfactPaid, onfactInvoice, OnfactRefused, totalMismatch } from './onfact';
 import type { Order, OrderItem } from './types';
 
 const order = {
@@ -86,5 +86,19 @@ describe('onFact invoice', () => {
     vi.stubEnv('ONFACT_PAYMENT_ACCOUNT_ID', 'acc');
     expect(await markOnfactPaid(77, 6845, 'EUR', '2026-11-30T10:00:00Z')).toBe(true);
     expect(JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({ payment_account_id: 'acc', date: '2026-11-30', amount: 6845, currency_id: 'EUR' });
+  });
+
+  it('checks the connection by reading only', async () => {
+    expect((await checkOnfact()).ok).toBe(false);
+    vi.stubEnv('ONFACT_API_KEY', 'key');
+    vi.stubEnv('ONFACT_COMPANY_UUID', 'company');
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ count: 5, items: [{ id: 9, number_formatted: 'F260005' }] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    expect(await checkOnfact()).toEqual({ ok: true, count: 5, latest: 'F260005', error: null });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('/invoices.json?limit=1');
+    expect(init.method).toBeUndefined();
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ message: 'Invalid session key' }), { status: 401 }));
+    expect(await checkOnfact()).toMatchObject({ ok: false, error: 'onFact: Invalid session key' });
   });
 });

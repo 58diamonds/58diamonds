@@ -28,6 +28,7 @@ const NAV: { group: string; items: { href: string; label: string }[] }[] = [
   ...(SHOP_LIVE
     ? [{ group: 'Shop', items: [
         { href: '/orders', label: 'Orders' },
+        { href: '/invoices', label: 'Invoices' },
         { href: '/clients', label: 'Clients' },
       ] }]
     : []),

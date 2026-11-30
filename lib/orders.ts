@@ -2,9 +2,10 @@ import 'server-only';
 import type Stripe from 'stripe';
 import { getPage, getSettings, getTexts } from './data';
 import { adminAddress, sendEmail } from './email';
-import { adminNewOrder, orderConfirmation, orderShipped } from './emails';
+import { adminNewOrder, invoiceMail, orderConfirmation, orderShipped } from './emails';
 import { fill, isLocale, tr, type Locale } from './i18n';
 import { invoicePdf, withdrawalPdf } from './invoice';
+import { OnfactRefused, createOnfactInvoice, markOnfactPaid, onfactConfigured, onfactInvoice, readOnfactInvoice, totalMismatch } from './onfact';
 import { pageVars } from './site';
 import { getStripe } from './stripe';
 import { getServiceDb } from './supabase';
@@ -93,13 +94,15 @@ export async function completePaidSession(session: Stripe.Checkout.Session, paym
   const result = (Array.isArray(data) ? data[0] : data) as { already_paid: boolean; oversold: boolean };
   if (result.already_paid) return;
 
+  const invoice = await issueInvoice(orderId);
   const order = await loadOrder(orderId);
   if (!order) return;
   // The number is given on payment: show it on the payment in Stripe too.
   const intent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
-  if (intent) await getStripe()?.paymentIntents.update(intent, { metadata: { order_number: String(order.number) } }).catch(() => null);
+  if (intent) await getStripe()?.paymentIntents.update(intent, { metadata: { order_number: String(order.number), ...(order.invoice_number ? { invoice_number: order.invoice_number } : {}) } }).catch(() => null);
   const [{ t, locale }, settings, form] = await Promise.all([translatorFor(order.locale), getSettings(), getPage('withdrawal')]);
-  const pdf = await invoicePdf(order, order.order_items, settings, t, locale);
+  // No invoice number from onFact (yet): the confirmation goes without the invoice, which follows once it is made.
+  const pdf = order.invoice_number ? await invoicePdf(order, order.order_items, settings, t, locale) : null;
   const vars = pageVars(settings);
   const mail = orderConfirmation(order, order.order_items, t, locale, { email: vars.email });
   const formText = form ? plainText(fill(tr(form.body, locale), vars)) : '';
@@ -109,12 +112,109 @@ export async function completePaidSession(session: Stripe.Checkout.Session, paym
     ...mail,
     replyTo: settings.email,
     attachments: [
-      { filename: `invoice-${order.invoice_number ?? order.number}.pdf`, content: pdf },
+      ...(pdf ? [{ filename: `invoice-${order.invoice_number}.pdf`, content: pdf }] : []),
       ...(formPdf ? [{ filename: `${t('email.form_file')}.pdf`, content: formPdf }] : []),
     ],
   });
   const admin = adminAddress(settings.email);
-  if (admin) await sendEmail({ to: admin, ...adminNewOrder(order, order.order_items, result.oversold) });
+  if (admin) await sendEmail({ to: admin, ...adminNewOrder(order, order.order_items, result.oversold, invoice.error) });
+}
+
+/**
+ * Gets the invoice number for a paid order from onFact: creates the invoice
+ * there (once) and stores the number it gave. Never throws; a failure is
+ * stored on the order (onfact_error) and shown in Admin > Orders.
+ *
+ * `retry` (the admin button) may try again after a failure. If onFact did not
+ * answer at all, the invoice may or may not exist there, so the admin is
+ * asked to check onFact before trying again.
+ */
+export async function issueInvoice(orderId: string, retry = false): Promise<{ number: string | null; error: string | null }> {
+  const db = getServiceDb();
+  const fail = async (error: string) => {
+    await db.from('orders').update({ onfact_error: error }).eq('id', orderId);
+    console.error(`Invoice for order ${orderId}: ${error}`);
+    return { number: null, error };
+  };
+  const { data: current } = await db
+    .from('orders')
+    .select('invoice_number, onfact_invoice_id, onfact_started_at, onfact_error, paid_at')
+    .eq('id', orderId)
+    .maybeSingle();
+  if (!current?.paid_at) return { number: null, error: 'The order is not paid.' };
+  if (current.invoice_number) return { number: current.invoice_number, error: null };
+  if (!onfactConfigured()) return fail('onFact is not connected (ONFACT_API_KEY and ONFACT_COMPANY_UUID in Vercel).');
+
+  // Made in onFact already, but the number was not read back: read it now.
+  if (current.onfact_invoice_id) {
+    try {
+      const { number } = await readOnfactInvoice(Number(current.onfact_invoice_id));
+      if (!number) return fail(`onFact invoice ${current.onfact_invoice_id} has no number yet.`);
+      await db.from('orders').update({ invoice_number: number, invoiced_at: new Date().toISOString(), onfact_error: null }).eq('id', orderId);
+      return { number, error: null };
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // Claim the order so a second webhook or a double click never creates a second invoice.
+  const stale = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  let claim = db
+    .from('orders')
+    .update({ onfact_started_at: new Date().toISOString(), onfact_error: null })
+    .eq('id', orderId)
+    .is('invoice_number', null)
+    .is('onfact_invoice_id', null);
+  claim = retry
+    ? claim.or(`onfact_started_at.is.null,onfact_error.not.is.null,onfact_started_at.lt.${stale}`)
+    : claim.is('onfact_started_at', null);
+  const { data: claimed } = await claim.select('id');
+  if (!claimed?.length) return { number: null, error: current.onfact_error ?? 'Already being made in onFact.' };
+
+  const order = await loadOrder(orderId);
+  if (!order) return fail('Order not found.');
+  const { t } = await translatorFor('en');
+  const body = onfactInvoice({ ...order, invoiced_at: new Date().toISOString() }, order.order_items, {
+    shipping: t('cart.shipping'),
+    giftWrap: t('invoice.gift_wrap'),
+  });
+  let made: { id: number; number: string | null; total: number | null };
+  try {
+    made = await createOnfactInvoice(body);
+  } catch (e) {
+    if (e instanceof OnfactRefused) return fail(e.message);
+    return fail(`No answer from onFact (${e instanceof Error ? e.message : String(e)}). Check in onFact whether an invoice for website order ${order.number} exists before trying again.`);
+  }
+  await db
+    .from('orders')
+    .update({
+      onfact_invoice_id: made.id,
+      invoice_number: made.number,
+      invoiced_at: new Date().toISOString(),
+      // With a number, a note here is only a warning: the invoice exists and is sent.
+      onfact_error: made.number ? totalMismatch(made.total, order.total, order.currency) : `onFact invoice ${made.id} has no number yet.`,
+    })
+    .eq('id', orderId);
+  await markOnfactPaid(made.id, order.total, order.currency, order.paid_at ?? new Date().toISOString()).catch((e) =>
+    console.error(`onFact payment for order ${orderId}:`, e),
+  );
+  const warning = totalMismatch(made.total, order.total, order.currency);
+  if (warning) console.error(`Order ${orderId}: ${warning}`);
+  return { number: made.number, error: made.number ? warning : `onFact invoice ${made.id} has no number yet.` };
+}
+
+/** After a retry in admin: email the client the invoice that was missing from the confirmation. */
+export async function sendInvoiceEmail(orderId: string) {
+  const order = await loadOrder(orderId);
+  if (!order?.invoice_number) return false;
+  const [{ t, locale }, settings] = await Promise.all([translatorFor(order.locale), getSettings()]);
+  const pdf = await invoicePdf(order, order.order_items, settings, t, locale);
+  return sendEmail({
+    to: order.email,
+    ...invoiceMail(order.number, t),
+    replyTo: settings.email,
+    attachments: [{ filename: `invoice-${order.invoice_number}.pdf`, content: pdf }],
+  });
 }
 
 /**

@@ -174,12 +174,34 @@ describe('paying for an order', () => {
     expect(r.rows[0].oversold).toBe(true);
   });
 
-  it('gives each paid order the next invoice number, once', async () => {
-    const { rows } = await db.query<{ invoice_number: string }>(
-      `select invoice_number from orders where invoice_number is not null order by number`,
-    );
-    const year = new Date().getFullYear();
-    expect(rows.map((r) => r.invoice_number)).toEqual([`${year}-0001`, `${year}-0002`]);
+  it('leaves the invoice number to onFact', async () => {
+    const { rows } = await db.query<{ invoice_number: string | null; paid_at: string | null }>(`select invoice_number, paid_at from orders where paid_at is not null`);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.invoice_number === null)).toBe(true);
+  });
+
+  it('gives the website invoices made by hand their onFact numbers F260003 and on', async () => {
+    await db.exec(`
+      insert into orders (id, email, status, number, paid_at, invoiced_at, invoice_number) values
+        ('30000000-0000-0000-0000-0000000000a2', 'x@example.com', 'paid', 5002, '2026-11-28', '2026-11-28 10:00', '2026-0002'),
+        ('30000000-0000-0000-0000-0000000000a1', 'x@example.com', 'paid', 5001, '2026-11-27', '2026-11-27 10:00', '2026-0001'),
+        ('30000000-0000-0000-0000-0000000000a3', 'x@example.com', 'paid', 5003, '2026-11-29', '2026-11-29 10:00', '2026-0003');
+    `);
+    await db.exec(readFileSync(join(__dirname, 'migrations', '0024_onfact_invoices.sql'), 'utf8'));
+    const { rows } = await db.query<{ invoice_number: string }>(`select invoice_number from orders where number between 5001 and 5003 order by number`);
+    expect(rows.map((r) => r.invoice_number)).toEqual(['F260003', 'F260004', 'F260005']);
+    await db.exec(`delete from orders where number between 5001 and 5003`);
+  });
+});
+
+describe('non-web invoices', () => {
+  it('only owners and admins can read them, and nobody writes them from the browser', async () => {
+    await db.exec(`insert into manual_invoices (name, vat_scheme, vat_rate, lines, total, tax) values ('Diamant BV', 'belgium', 21, '[]', 121, 21)`);
+    expect((await as(ADMIN, 'select * from manual_invoices')).rows).toHaveLength(1);
+    expect((await as(CUSTOMER, 'select * from manual_invoices')).rows).toHaveLength(0);
+    expect((await as(EDITOR, 'select * from manual_invoices')).rows).toHaveLength(0);
+    await expect(as(ADMIN, `insert into manual_invoices (name, vat_scheme, lines, total) values ('x', 'belgium', '[]', 1)`)).rejects.toThrow();
+    await expect(db.exec(`insert into manual_invoices (name, vat_scheme, lines, total) values ('x', 'other', '[]', 1)`)).rejects.toThrow();
   });
 });
 

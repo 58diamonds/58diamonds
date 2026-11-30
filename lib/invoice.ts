@@ -160,7 +160,15 @@ const methodName = (m: string | null) => (m ? m.charAt(0).toUpperCase() + m.slic
  * contain is shown at the rate the order was sold with (lib/vat.ts), with the
  * country whose VAT applies.
  */
-export async function invoicePdf(order: Order, items: OrderItem[], settings: Settings, t: T, locale: Locale): Promise<Uint8Array> {
+export async function invoicePdf(
+  order: Order,
+  items: OrderItem[],
+  settings: Settings,
+  t: T,
+  locale: Locale,
+  /** A non-web invoice (Admin > Invoices): no order, payment or shipping lines; an optional note under the total. */
+  manual?: { note?: string | null },
+): Promise<Uint8Array> {
   const k = await start(`${t('invoice.title')} ${order.invoice_number ?? order.number}`, settings);
   const { page, f } = k;
   const money = (n: number) => formatPrice(n, order.currency, locale).replace(/ | /g, ' ');
@@ -181,8 +189,12 @@ export async function invoicePdf(order: Order, items: OrderItem[], settings: Set
   const meta: [string, string][] = [
     [t('invoice.number'), order.invoice_number ?? '-'],
     [t('invoice.date'), formatDate(order.invoiced_at ?? order.paid_at ?? order.created_at, locale)],
-    [t('invoice.order'), String(order.number)],
-    [t('invoice.paid'), [methodName(order.payment_method), paidOn].filter(Boolean).join(', ')],
+    ...(manual
+      ? []
+      : ([
+          [t('invoice.order'), String(order.number)],
+          [t('invoice.paid'), [methodName(order.payment_method), paidOn].filter(Boolean).join(', ')],
+        ] as [string, string][])),
   ];
   const col = (right - left) / meta.length;
   meta.forEach(([label, value], i) => {
@@ -256,13 +268,15 @@ export async function invoicePdf(order: Order, items: OrderItem[], settings: Set
     draw(page, value, right, y, { font: f.sans, size: 8.6, align: 'right' });
     y -= 15;
   };
-  sum(t('cart.subtotal'), money(order.subtotal));
-  if (order.delivery === 'pickup') sum(t('cart.pickup'), t('cart.pickup_free'));
-  else sum(t('cart.shipping'), order.shipping ? money(order.shipping) : t('cart.free'));
+  if (!manual) {
+    sum(t('cart.subtotal'), money(order.subtotal));
+    if (order.delivery === 'pickup') sum(t('cart.pickup'), t('cart.pickup_free'));
+    else sum(t('cart.shipping'), order.shipping ? money(order.shipping) : t('cart.free'));
+  }
   const rate = order.vat_rate ?? Number(settings.vat_rate);
-  if (order.vat_scheme === 'export') {
+  if (order.vat_scheme === 'export' || order.vat_scheme === 'intra') {
     sum(t('invoice.excl_vat'), money(order.total));
-    for (const [i, l] of wrap(t('invoice.vat_export'), f.sans, 8.6, 56 * MM).entries()) {
+    for (const [i, l] of wrap(t(order.vat_scheme === 'intra' ? 'invoice.vat_intra' : 'invoice.vat_export'), f.sans, 8.6, 56 * MM).entries()) {
       draw(page, l, tl, y, { font: f.sans, size: 8.6, color: MUTED });
       if (i === 0) draw(page, money(0), right, y, { font: f.sans, size: 8.6, align: 'right' });
       y -= 12;
@@ -277,8 +291,20 @@ export async function invoicePdf(order: Order, items: OrderItem[], settings: Set
   y += 4;
   page.drawLine({ start: { x: tl, y }, end: { x: right, y }, thickness: 0.6, color: GOLD });
   y -= 20;
-  draw(page, t('invoice.total_paid'), tl, y + 3, capsOpts(k));
+  draw(page, t(manual ? 'invoice.total' : 'invoice.total_paid'), tl, y + 3, capsOpts(k));
   draw(page, money(order.total), right, y, { font: f.serif, size: 17, align: 'right' });
+
+  // Non-web invoices: Farah's own note (payment terms, consignment, certificate...).
+  if (manual?.note?.trim()) {
+    y -= 12 * MM;
+    for (const para of manual.note.trim().split('\n').slice(0, 6)) {
+      for (const l of wrap(para, f.sans, 8.6, right - left)) {
+        draw(page, l, left, y, { font: f.sans, size: 8.6, color: MUTED });
+        y -= 12;
+      }
+    }
+    y += 10 * MM;
+  }
 
   // Thank-you line and Farah's own footer text (Settings)
   const thanks = t('invoice.thanks').trim();

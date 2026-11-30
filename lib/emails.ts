@@ -108,6 +108,13 @@ export function orderShipped(order: Order, t: T, locale: Locale) {
   return { subject, html, text };
 }
 
+/** The invoice, when it could not go with the order confirmation (made later in onFact). */
+export function invoiceMail(number: string | number, t: T, subjectKey: 'email.invoice_subject' | 'email.invoice_manual_subject' = 'email.invoice_subject') {
+  const subject = t(subjectKey, { number });
+  const html = layout(subject, `<p>${nl2br(t('email.invoice_intro'))}</p><p>${nl2br(t('email.sign_off'))}</p>`);
+  return { subject, html, text: `${subject}\n\n${t('email.invoice_intro')}\n\n${t('email.sign_off')}` };
+}
+
 /** Client account: confirm the email after signing up, or choose a new password. */
 export function accountEmail(kind: 'welcome' | 'reset', url: string, t: T) {
   const subject = t(`email.${kind}_subject`);
@@ -125,11 +132,14 @@ export function newsletterConfirm(confirmUrl: string, t: T) {
 }
 
 /** To Farah. Always in English: it is her own notification. */
-export function adminNewOrder(order: Order, items: OrderItem[], oversold: boolean) {
+export function adminNewOrder(order: Order, items: OrderItem[], oversold: boolean, invoiceProblem?: string | null) {
   const subject = `New order ${order.number}: ${formatPrice(order.total, order.currency, 'en')}${order.delivery === 'pickup' ? ' (pickup in Antwerp)' : ''}`;
-  const warn = oversold
-    ? `<p style="background:#f6e7d8;padding:12px;border-left:3px solid #a8834e"><strong>Attention:</strong> a piece in this order was already sold out when the payment came in. Contact the client before shipping.</p>`
-    : '';
+  const box = (html: string) => `<p style="background:#f6e7d8;padding:12px;border-left:3px solid #a8834e">${html}</p>`;
+  const warn =
+    (oversold ? box('<strong>Attention:</strong> a piece in this order was already sold out when the payment came in. Contact the client before shipping.') : '') +
+    (invoiceProblem
+      ? box(`<strong>No invoice yet:</strong> the invoice could not be made in onFact (${esc(invoiceProblem)}). The client got the order confirmation without it. Open the order in admin to try again; the invoice is emailed to the client once it is made.`)
+      : '');
   const list = items.map((i) => `${esc(i.title)}${i.variant ? ` (size ${esc(i.variant)})` : ''} × ${i.quantity}${i.made_to_order ? ' <strong>(made to order)</strong>' : ''}`).join('<br>');
   const gift = order.gift_wrap ? `<p><strong>Gift wrap</strong>${order.gift_message ? `<br>Card: “${nl2br(order.gift_message)}”` : ''}</p>` : '';
   const html = layout(subject, `${warn}<p>${list}</p>${gift}<p>${order.delivery === 'pickup' ? `<strong>Pickup in Antwerp</strong>: contact the client to arrange a time.<br>${esc(order.name)}` : `<strong>Ship to</strong><br>${address(order)}`}<br>${esc(order.email)}${order.phone ? `<br>${esc(order.phone)}` : ''}</p>${button(`${ADMIN_URL}/orders/${order.id}`, 'Open in admin')}`);

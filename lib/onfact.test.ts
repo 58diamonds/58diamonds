@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { brusselsDate, checkOnfact, createOnfactInvoice, markOnfactPaid, onfactInvoice, OnfactRefused, totalMismatch } from './onfact';
+import { alpha3 } from './country-codes';
+import { brusselsDate, checkOnfact, createOnfactInvoice, markOnfactPaid, onfactInvoice, OnfactRefused, onfactCreditNote, totalMismatch, validationDetails } from './onfact';
 import type { Order, OrderItem } from './types';
 
 const order = {
@@ -19,6 +20,7 @@ describe('onFact invoice', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it('dates the invoice on the Brussels day', () => {
@@ -36,7 +38,8 @@ describe('onFact invoice', () => {
       { name: 'Gift wrap', quantity: 1, price: 20, vat: 21 },
     ]);
     expect(inv.invoice_lines.reduce((s, l) => s + l.price * l.quantity, 0)).toBe(order.total);
-    expect(inv).toMatchObject({ customer_name: 'Zoë Lefèvre', customer_street: 'Rue de l’Été 5', customer_citycode: '1000', country_id: 'BE', language_id: 'fr' });
+    expect(inv).toMatchObject({ customer_name: 'Zoë Lefèvre', customer_street: 'Rue de l’Été 5', customer_citycode: '1000', country_id: 'BEL' });
+    expect(inv).not.toHaveProperty('language_id');
     expect(inv).not.toHaveProperty('vat_exception');
     expect(inv.nota).toContain('1003');
   });
@@ -47,10 +50,10 @@ describe('onFact invoice', () => {
       items,
       labels,
     );
-    expect(inv.vat_exception).toBe('47');
+    expect(inv.vat_exception).toBe('47/EX');
     expect(inv.invoice_lines).toHaveLength(1);
     expect(inv.invoice_lines[0].vat).toBe(0);
-    expect(inv).toMatchObject({ customer_street: 'Bahnhofstrasse 1', country_id: 'CH', customer_vat: 'CHE-123' });
+    expect(inv).toMatchObject({ customer_street: 'Bahnhofstrasse 1', country_id: 'CHE', customer_vat: 'CHE-123' });
   });
 
   it('creates the invoice, then reads the number onFact gave it', async () => {
@@ -72,6 +75,48 @@ describe('onFact invoice', () => {
     expect(totalMismatch(6845, 6845, 'EUR')).toBeNull();
     expect(totalMismatch(null, 6845, 'EUR')).toBeNull();
     expect(totalMismatch(6844.99, 6845, 'EUR')).toContain('6844.99');
+  });
+
+  it('sends a pickup order (no delivery address) with the billing country in three letters', () => {
+    const inv = onfactInvoice(
+      { ...order, shipping_address: {}, billing_address: { country: 'BE' }, shipping: 0, gift_wrap: false, total: 6800, locale: 'en' },
+      items,
+      labels,
+    );
+    expect(inv).toMatchObject({ country_id: 'BEL', customer_email: 'zoe@example.com' });
+    expect(inv).not.toHaveProperty('customer_street');
+    expect(inv).not.toHaveProperty('language_id');
+  });
+
+  it('turns two-letter countries into the three letters onFact wants', () => {
+    expect(alpha3('BE')).toBe('BEL');
+    expect(alpha3('nl')).toBe('NLD');
+    expect(alpha3('GB')).toBe('GBR');
+    expect(alpha3('CHE')).toBe('CHE');
+    expect(alpha3('')).toBeUndefined();
+    expect(alpha3('ZZ')).toBeUndefined();
+  });
+
+  it('shows which fields onFact rejected', async () => {
+    expect(validationDetails({ message: 'x', errors: { country_id: { inList: 'Invalid country' } } })).toBe('country_id: Invalid country');
+    expect(validationDetails({ message: 'x' })).toBe('');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ message: 'The resource could not be validated', errors: { language_id: ['Unknown language'] } }), { status: 422 }));
+    await expect(createOnfactInvoice(onfactInvoice(order, items, labels))).rejects.toThrow('onFact: The resource could not be validated (language_id: Unknown language)');
+  });
+
+  it('makes the credit note with the invoice lines, or one line for a partial refund', () => {
+    const paid = { ...order, invoice_number: 'F260006' };
+    const lbl = { ...labels, partial: 'Partial refund (F260006)' };
+    const full = onfactCreditNote(paid, items, lbl, 6845);
+    expect(full.creditnote_lines).toEqual(onfactInvoice(paid, items, labels).invoice_lines);
+    expect(full).toMatchObject({ customer_name: 'Zoë Lefèvre', country_id: 'BEL', vattype: 'incl' });
+    expect(full.text).toContain('F260006');
+    expect(full).not.toHaveProperty('invoice_lines');
+    const part = onfactCreditNote(paid, items, lbl, 100);
+    expect(part.creditnote_lines).toEqual([{ name: 'Partial refund (F260006)', quantity: 1, price: 100, vat: 21 }]);
+    const exp = onfactCreditNote({ ...paid, vat_scheme: 'export', vat_rate: 0 }, items, lbl, 100);
+    expect(exp.vat_exception).toBe('47');
   });
 
   it('says clearly when onFact refuses', async () => {

@@ -21,6 +21,25 @@ describe('invoice PDF', () => {
     expect(bytes.length).toBeGreaterThan(1500);
   });
 
+  it('puts the ivory background on a layer that is not printed', async () => {
+    const { PDFDocument, PDFName, PDFDict, PDFArray } = await import('pdf-lib');
+    const order = {
+      id: 'o', number: 1003, customer_id: null, email: 'a@example.com', name: 'A', phone: null, shipping_address: { country: 'BE' },
+      locale: 'en', status: 'paid', currency: 'EUR', subtotal: 200, shipping: 0, tax: 34.71, total: 200, vat_rate: 21, vat_country: 'BE', vat_scheme: 'belgium',
+      payment_method: 'card', paid_at: '2026-11-30T10:00:00Z', carrier: null, tracking_number: null, tracking_url: null,
+      shipped_at: null, delivered_at: null, gift_wrap: false, gift_message: null, note: null,
+      invoice_number: 'F260006', invoiced_at: '2026-11-30T10:00:00Z', created_at: '2026-11-30T09:50:00Z',
+    } satisfies Order;
+    const bytes = await invoicePdf(order, [], DEMO_SETTINGS, ((k: string) => k) as never, 'en');
+    const doc = await PDFDocument.load(bytes);
+    const props = doc.catalog.lookup(PDFName.of('OCProperties'), PDFDict);
+    const ocg = props.lookup(PDFName.of('OCGs'), PDFArray).lookup(0, PDFDict);
+    const print = ocg.lookup(PDFName.of('Usage'), PDFDict).lookup(PDFName.of('Print'), PDFDict);
+    expect(print.get(PDFName.of('PrintState'))).toBe(PDFName.of('OFF'));
+    const page = doc.getPage(0).node;
+    expect(page.Resources()!.lookup(PDFName.of('Properties'), PDFDict).get(PDFName.of('Background'))).toBe(props.lookup(PDFName.of('OCGs'), PDFArray).get(0));
+  });
+
   it('renders an export and an older order without a stored VAT rate', async () => {
     const base = {
       id: 'o', number: 1002, customer_id: null, email: 'a@example.com', name: 'A', phone: null, shipping_address: { country: 'CH' },

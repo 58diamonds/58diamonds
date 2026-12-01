@@ -2,7 +2,7 @@ import 'server-only';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFOperator, PDFOperatorNames as Ops, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import { formatDate, formatPrice } from './format';
 import type { Locale } from './i18n';
 import { countryName } from './shipping';
@@ -56,6 +56,42 @@ interface Kit {
   mark: PDFImage;
 }
 
+/**
+ * Draws on a layer that PDF viewers show on screen but leave out when printing
+ * (an optional content group with print state OFF). Used for the ivory paper,
+ * so a printed invoice has no background colour. Acrobat, Chrome, Edge and
+ * Firefox follow it; viewers that ignore layers (for example macOS Preview)
+ * show and print everything.
+ */
+function screenOnly(pdf: PDFDocument, page: PDFPage, paint: () => void) {
+  const ctx = pdf.context;
+  const ocg = ctx.register(
+    ctx.obj({
+      Type: 'OCG',
+      Name: 'Background',
+      Usage: { View: { ViewState: 'ON' }, Print: { PrintState: 'OFF' } },
+    }),
+  );
+  pdf.catalog.set(
+    PDFName.of('OCProperties'),
+    ctx.obj({
+      OCGs: [ocg],
+      D: {
+        Order: [ocg],
+        ON: [ocg],
+        AS: [
+          { Event: 'View', Category: ['View'], OCGs: [ocg] },
+          { Event: 'Print', Category: ['Print'], OCGs: [ocg] },
+        ],
+      },
+    }),
+  );
+  page.node.normalizedEntries().Resources.set(PDFName.of('Properties'), ctx.obj({ Background: ocg }));
+  page.pushOperators(PDFOperator.of(Ops.BeginMarkedContentSequence, [PDFName.of('OC'), PDFName.of('Background')]));
+  paint();
+  page.pushOperators(PDFOperator.of(Ops.EndMarkedContent));
+}
+
 async function start(title: string, settings: Settings): Promise<Kit> {
   const a = await loadAssets();
   const pdf = await PDFDocument.create();
@@ -75,7 +111,7 @@ async function start(title: string, settings: Settings): Promise<Kit> {
     pdf.embedPng(a.mark),
   ]);
   const page = pdf.addPage([W, H]);
-  page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: IVORY });
+  screenOnly(pdf, page, () => page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: IVORY }));
   page.drawRectangle({ x: 9 * MM, y: 9 * MM, width: W - 18 * MM, height: H - 18 * MM, borderColor: FRAME, borderWidth: 0.6 });
   return { pdf, page, f: { serifLight, serif, italic, sans, caps }, logo, mark };
 }

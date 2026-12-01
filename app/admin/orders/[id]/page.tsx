@@ -24,6 +24,7 @@ export default function OrderAdmin() {
   const [note, setNote] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refundAmount, setRefundAmount] = useState('');
 
   const load = useCallback(async () => {
     const { data } = await db.from('orders').select('*, order_items(*)').eq('id', id).maybeSingle();
@@ -34,6 +35,7 @@ export default function OrderAdmin() {
       setNumber(o.tracking_number ?? '');
       setUrl(o.tracking_url ?? '');
       setNote(o.note ?? '');
+      setRefundAmount(Number(o.total).toFixed(2));
     }
   }, [db, id]);
 
@@ -75,15 +77,42 @@ export default function OrderAdmin() {
     await load();
   }
 
-  async function downloadInvoice() {
+  async function downloadInvoice(credit = false) {
     const { data } = await db.auth.getSession();
-    const res = await fetch(`/api/invoice/${id}`, { headers: { authorization: `Bearer ${data.session?.access_token ?? ''}` } });
-    if (!res.ok) return setMessage('No invoice for this order (it is not paid).');
+    const res = await fetch(`/api/invoice/${id}${credit ? '?credit=1' : ''}`, { headers: { authorization: `Bearer ${data.session?.access_token ?? ''}` } });
+    if (!res.ok) return setMessage(credit ? 'No credit note for this order yet.' : 'No invoice for this order (it is not paid).');
     const href = URL.createObjectURL(await res.blob());
     const link = document.createElement('a');
     link.href = href;
-    link.download = `invoice-${order!.invoice_number}.pdf`;
+    link.download = credit ? `credit-note-${order!.credit_note_number}.pdf` : `invoice-${order!.invoice_number}.pdf`;
     link.click();
+  }
+
+  async function refund() {
+    const amount = Number(refundAmount.replace(',', '.'));
+    if (!(amount > 0) || amount > Number(order!.total)) return setMessage(`Fill in an amount between 0 and ${money(order!.total)}.`);
+    const full = Math.abs(amount - Number(order!.total)) < 0.005;
+    const ok = await askConfirm(
+      `Refund ${money(amount)} to ${order!.name || order!.email}${full ? ' (the whole order)' : ''}? Stripe sends the money back to the card or account they paid with, onFact makes the credit note, and the client gets it by email. A refund cannot be undone, and only one refund can be made per order.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    const res = await adminFetch('/api/admin/refund', { orderId: id, amount }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
+    setBusy(false);
+    if (!res.ok) setMessage(`No refund made: ${String(res.error ?? 'unknown error')}`);
+    else if (res.creditNote) setMessage(`Refunded ${money(amount)}. Credit note ${res.creditNote} made in onFact${res.emailed ? ` and emailed to ${order!.email}` : '. The email to the client could not be sent; check the email settings'}.`);
+    else setMessage(`Refunded ${money(amount)} in Stripe, but the credit note is not made yet: ${String(res.error ?? 'unknown error')} Use “Make credit note in onFact” below.`);
+    await load();
+  }
+
+  async function retryCreditNote() {
+    if (!(await askConfirm(`Make the credit note for order ${order!.number} in onFact now? If the last try said onFact did not answer, first check in onFact that there is no credit note for this order yet.`))) return;
+    setBusy(true);
+    const res = await adminFetch('/api/admin/credit-note', { orderId: id }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
+    setBusy(false);
+    if (res.number) setMessage(`Credit note ${res.number} made in onFact${res.emailed ? ` and emailed to ${order!.email}` : '. The email to the client could not be sent; check the email settings'}.`);
+    else setMessage(`No credit note yet: ${String(res.error ?? 'unknown error')}`);
+    await load();
   }
 
   return (
@@ -190,7 +219,7 @@ export default function OrderAdmin() {
             {order.invoice_number && (
               <p className="mt-3 text-sm">
                 Invoice {order.invoice_number} ·{' '}
-                <button onClick={downloadInvoice} className="underline underline-offset-4">Download PDF</button>
+                <button onClick={() => downloadInvoice()} className="underline underline-offset-4">Download PDF</button>
                 {order.onfact_error && <span className="mt-1 block text-xs text-[var(--color-danger,#a33)]">{order.onfact_error}</span>}
               </p>
             )}
@@ -213,8 +242,47 @@ export default function OrderAdmin() {
               </a>
             )}
           </Card>
+          {order.paid_at && (
+            <Card title="Refund">
+              {order.refunded_at ? (
+                <div className="text-sm">
+                  <p>
+                    Refunded {money(Number(order.refunded_amount))} on {formatDate(order.refunded_at, 'en', true)}
+                    {Number(order.refunded_amount) < Number(order.total) - 0.005 && <> (part of {money(order.total)})</>}
+                  </p>
+                  {order.credit_note_number ? (
+                    <p className="mt-2">
+                      Credit note {order.credit_note_number} ·{' '}
+                      <button onClick={() => downloadInvoice(true)} className="underline underline-offset-4">Download PDF</button>
+                    </p>
+                  ) : (
+                    <div className="mt-2">
+                      <Badge tone="gold">No credit note yet</Badge>
+                      {order.credit_note_error && <p className="mt-2 text-xs text-[var(--color-stone)]">{order.credit_note_error}</p>}
+                      <div className="mt-2">
+                        <Button onClick={retryCreditNote} disabled={busy}>Make credit note in onFact</Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : order.stripe_payment_intent && ['paid', 'processing', 'shipped', 'delivered'].includes(order.status) ? (
+                <>
+                  <p className="mb-3 text-xs text-[var(--color-stone)]">
+                    The money goes back through Stripe to the card or account the client paid with. onFact makes the credit note and the client gets it by email. Change the amount for a partial refund.
+                    {!order.invoice_number && ' This order has no invoice yet: make the invoice first, or the credit note will wait for it.'}
+                  </p>
+                  <TextField label={`Amount to refund (${order.currency})`} value={refundAmount} onChange={setRefundAmount} />
+                  <div className="mt-3">
+                    <Button tone="dark" onClick={refund} disabled={busy}>Refund</Button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-[var(--color-stone)]">This order was not paid through Stripe on the website, so it cannot be refunded here.</p>
+              )}
+            </Card>
+          )}
           <Card title="Status">
-            <p className="mb-3 text-xs text-[var(--color-stone)]">Refunds are made in Stripe; then set the status here so the client sees it.</p>
+            <p className="mb-3 text-xs text-[var(--color-stone)]">The Refund box above refunds and sets “Refunded” by itself. Use the Refunded status only for a refund made directly in Stripe.</p>
             <div className="flex flex-wrap gap-2">
               {(['processing', 'shipped', 'delivered', 'refunded', 'cancelled'] as OrderStatus[])
                 .filter((s) => s !== order.status && order.status !== 'pending')

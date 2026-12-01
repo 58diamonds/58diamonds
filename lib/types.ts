@@ -295,6 +295,14 @@ export interface Order {
   onfact_invoice_id?: number | null;
   /** Why making the invoice in onFact failed; Admin > Orders can try again. */
   onfact_error?: string | null;
+  /** Refund made from Admin > Orders (Stripe), with its credit note from onFact (lib/refunds.ts). */
+  refunded_amount?: number | null;
+  refunded_at?: string | null;
+  stripe_refund_id?: string | null;
+  credit_note_number?: string | null;
+  credit_note_date?: string | null;
+  onfact_creditnote_id?: number | null;
+  credit_note_error?: string | null;
   created_at: string;
   /** When the buyer ticked "I accept the terms" in the bag. */
   terms_accepted_at?: string | null;

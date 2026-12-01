@@ -39,7 +39,8 @@ describe('non-web invoices', () => {
 
   it('sends onFact the right VAT box and 0% lines for intra-Community supplies', () => {
     const body = manualOnfactInvoice({ ...base, id: 'm1', issue_date: '2026-12-02', vat_scheme: 'intra', buyer_vat: 'NL123456789B01', address: { country: 'NL' } });
-    expect(body).toMatchObject({ date: '2026-12-02', vat_exception: '46', customer_vat: 'NL123456789B01', country_id: 'NL', language_id: 'nl' });
+    expect(body).toMatchObject({ date: '2026-12-02', vat_exception: '46', customer_vat: 'NL123456789B01', country_id: 'NLD' });
+    expect(body).not.toHaveProperty('language_id');
     expect(body.invoice_lines.every((l) => l.vat === 0)).toBe(true);
     const be = manualOnfactInvoice({ ...base, id: 'm1', issue_date: '2026-12-02' });
     expect(be).not.toHaveProperty('vat_exception');

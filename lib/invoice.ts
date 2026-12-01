@@ -168,8 +168,20 @@ export async function invoicePdf(
   locale: Locale,
   /** A non-web invoice (Admin > Invoices): no order, payment or shipping lines; an optional note under the total. */
   manual?: { note?: string | null },
+  /** A credit note for a refund (lib/refunds.ts): its own number and date, the amount refunded. */
+  credit?: { number: string; date: string; amount: number },
 ): Promise<Uint8Array> {
-  const k = await start(`${t('invoice.title')} ${order.invoice_number ?? order.number}`, settings);
+  if (credit) {
+    // A partial refund shows one line for the amount, with the VAT it contains at the order's rate.
+    const full = Math.abs(credit.amount - Number(order.total)) < 0.005;
+    if (!full) {
+      const share = Number(order.total) > 0 ? credit.amount / Number(order.total) : 0;
+      items = [{ id: 'refund', order_id: order.id, piece_id: null, variant_id: null, title: t('invoice.refund_line'), variant: null, image_url: null, unit_price: credit.amount, quantity: 1 }];
+      order = { ...order, total: credit.amount, subtotal: credit.amount, shipping: 0, tax: Math.round(Number(order.tax) * share * 100) / 100, gift_wrap: false };
+    }
+  }
+  const heading = t(credit ? 'invoice.credit_title' : 'invoice.title');
+  const k = await start(`${heading} ${credit?.number ?? order.invoice_number ?? order.number}`, settings);
   const { page, f } = k;
   const money = (n: number) => formatPrice(n, order.currency, locale).replace(/ | /g, ' ');
   const left = 22 * MM;
@@ -181,12 +193,19 @@ export async function invoicePdf(
   let y = H - 20 * MM - logoH;
   page.drawImage(k.logo, { x: (W - logoW) / 2, y, width: logoW, height: logoH });
   y -= 18 * MM;
-  draw(page, t('invoice.title'), W / 2, y, { font: f.italic, size: 30, align: 'center' });
+  draw(page, heading, W / 2, y, { font: f.italic, size: 30, align: 'center' });
 
   // Number, date, order, payment
   y -= 14 * MM;
   const paidOn = order.paid_at ? formatDate(order.paid_at, locale) : '';
-  const meta: [string, string][] = [
+  const meta: [string, string][] = credit
+    ? [
+        [t('invoice.credit_number'), credit.number],
+        [t('invoice.date'), formatDate(credit.date, locale)],
+        [t('invoice.credits_invoice'), order.invoice_number ?? '-'],
+        [t('invoice.order'), String(order.number)],
+      ]
+    : [
     [t('invoice.number'), order.invoice_number ?? '-'],
     [t('invoice.date'), formatDate(order.invoiced_at ?? order.paid_at ?? order.created_at, locale)],
     ...(manual
@@ -268,7 +287,8 @@ export async function invoicePdf(
     draw(page, value, right, y, { font: f.sans, size: 8.6, align: 'right' });
     y -= 15;
   };
-  if (!manual) {
+  const partialCredit = Boolean(credit) && items[0]?.id === 'refund';
+  if (!manual && !partialCredit) {
     sum(t('cart.subtotal'), money(order.subtotal));
     if (order.delivery === 'pickup') sum(t('cart.pickup'), t('cart.pickup_free'));
     else sum(t('cart.shipping'), order.shipping ? money(order.shipping) : t('cart.free'));
@@ -291,7 +311,7 @@ export async function invoicePdf(
   y += 4;
   page.drawLine({ start: { x: tl, y }, end: { x: right, y }, thickness: 0.6, color: GOLD });
   y -= 20;
-  draw(page, t(manual ? 'invoice.total' : 'invoice.total_paid'), tl, y + 3, capsOpts(k));
+  draw(page, t(credit ? 'invoice.total_refunded' : manual ? 'invoice.total' : 'invoice.total_paid'), tl, y + 3, capsOpts(k));
   draw(page, money(order.total), right, y, { font: f.serif, size: 17, align: 'right' });
 
   // Non-web invoices: Farah's own note (payment terms, consignment, certificate...).
@@ -307,7 +327,7 @@ export async function invoicePdf(
   }
 
   // Thank-you line and Farah's own footer text (Settings)
-  const thanks = t('invoice.thanks').trim();
+  const thanks = credit ? '' : t('invoice.thanks').trim();
   y -= 22 * MM;
   if (thanks) {
     for (const l of wrap(thanks, f.italic, 14, right - left)) {

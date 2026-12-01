@@ -1,3 +1,4 @@
+import { alpha3 } from './country-codes';
 import type { Address, Order, OrderItem } from './types';
 
 /**
@@ -64,18 +65,40 @@ export function onfactInvoice(order: Order, items: OrderItem[], labels: { shippi
     date: brusselsDate(order.invoiced_at ?? order.paid_at ?? order.created_at),
     currency_id: order.currency,
     vattype: 'incl',
-    // Box 47: export outside the EU (0%). Belgian and OSS sales use the line rates.
-    ...(order.vat_scheme === 'export' ? { vat_exception: '47' } : {}),
+    // Box 47 (47/EX in onFact): export outside the EU (0%). Belgian and OSS sales use the line rates.
+    ...(order.vat_scheme === 'export' ? { vat_exception: '47/EX' } : {}),
     customer_name: order.name || order.email,
     customer_email: order.email,
     ...(street ? { customer_street: street } : {}),
     ...(billing.postal_code ? { customer_citycode: billing.postal_code } : {}),
     ...(billing.city ? { customer_city: billing.city } : {}),
-    ...(billing.country ? { country_id: billing.country } : {}),
+    // onFact wants three letters (BEL); empty means the company's own country.
+    ...(alpha3(billing.country) ? { country_id: alpha3(billing.country) } : {}),
     ...(order.buyer_vat ? { customer_vat: order.buyer_vat } : {}),
-    language_id: order.locale,
+    // No language_id: onFact's own code list is not documented, and the client
+    // gets the website's invoice PDF in their language anyway.
     nota: `Website order ${order.number} (${order.id}), paid by ${order.payment_method ?? 'Stripe'}`,
     invoice_lines: lines,
+  };
+}
+
+/**
+ * The credit note for a refunded order: the same client as the invoice, and
+ * either the invoice's lines (whole refund) or one line for the amount (part).
+ * onFact numbers it in its own credit note series.
+ */
+export function onfactCreditNote(order: Order, items: OrderItem[], labels: { shipping: string; giftWrap: string; partial: string }, amount: number) {
+  const { invoice_lines, nota: _nota, date: _date, vat_exception, ...head } = onfactInvoice(order, items, labels) as ReturnType<typeof onfactInvoice> & { vat_exception?: string };
+  const full = Math.abs(amount - Number(order.total)) < 0.005;
+  const lines: OnfactLine[] = full ? invoice_lines : [{ name: labels.partial, quantity: 1, price: round(amount), vat: Number(order.vat_rate ?? 0) }];
+  return {
+    ...head,
+    date: brusselsDate(new Date().toISOString()),
+    // Credit notes only take the plain box 47 for exports.
+    ...(vat_exception ? { vat_exception: '47' } : {}),
+    text: `Credit note for invoice ${order.invoice_number} (website order ${order.number})`,
+    nota: `Refund of website order ${order.number} (${order.id}) through Stripe`,
+    creditnote_lines: lines,
   };
 }
 
@@ -91,9 +114,28 @@ async function call(path: string, init: RequestInit & { actions?: string[] } = {
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok) {
     const msg = body?.message ? String(body.message) : `HTTP ${res.status}`;
-    throw new OnfactRefused(`onFact: ${msg}`);
+    const details = validationDetails(body);
+    // The whole answer goes to the Vercel logs, for when the short reason is not enough.
+    console.error(`onFact refused ${init.method ?? 'GET'} ${path} (${res.status}):`, JSON.stringify(body));
+    throw new OnfactRefused(`onFact: ${msg}${details ? ` (${details})` : ''}`);
   }
   return body ?? {};
+}
+
+/** Which fields onFact rejected, from the usual shapes of a validation answer ("country_id: ..."). */
+export function validationDetails(body: Record<string, unknown> | null): string {
+  if (!body) return '';
+  const source = body.errors ?? body.validation_messages ?? body.validationErrors ?? body.data;
+  if (!source || typeof source !== 'object') return '';
+  const out: string[] = [];
+  const walk = (v: unknown, key: string) => {
+    if (out.length >= 5) return;
+    if (typeof v === 'string' || typeof v === 'number') out.push(key ? `${key}: ${v}` : String(v));
+    else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, key || k);
+  };
+  walk(source, '');
+  return out.join('; ').slice(0, 300);
 }
 
 /**
@@ -108,6 +150,20 @@ export async function createOnfactInvoice(invoice: OnfactInvoiceBody): Promise<{
   const id = Number(created.id);
   if (!id) throw new OnfactRefused('onFact: no invoice id in the answer');
   return { id, ...(await readOnfactInvoice(id)) };
+}
+
+/** Creates the credit note in onFact and returns its id, number and total. */
+export async function createOnfactCreditNote(body: Record<string, unknown>): Promise<{ id: number; number: string | null; total: number | null }> {
+  const created = await call('/creditnotes.json', { method: 'POST', body: JSON.stringify(body), actions: ['FIND-OR-CREATE-CUSTOMER'] });
+  const id = Number(created.id);
+  if (!id) throw new OnfactRefused('onFact: no credit note id in the answer');
+  return { id, ...(await readOnfactCreditNote(id)) };
+}
+
+export async function readOnfactCreditNote(id: number): Promise<{ number: string | null; total: number | null }> {
+  const read = await call(`/creditnotes/${id}.json`);
+  const n = read.number_formatted;
+  return { number: typeof n === 'string' && n.trim() ? n.trim() : null, total: amountOf(read.total_amount_incl) };
 }
 
 /** The number onFact gave the invoice, and its total with VAT (to check it equals the order's). */

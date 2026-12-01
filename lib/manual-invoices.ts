@@ -1,3 +1,4 @@
+import { alpha3 } from './country-codes';
 import { brusselsDate } from './onfact';
 import type { Address } from './types';
 import { isEu } from './vat';
@@ -93,15 +94,14 @@ export function manualOnfactInvoice(inv: Pick<ManualInvoice, 'id' | 'issue_date'
     date: inv.issue_date || brusselsDate(new Date().toISOString()),
     currency_id: 'EUR',
     vattype: 'incl',
-    ...(inv.vat_scheme === 'intra' ? { vat_exception: '46' } : inv.vat_scheme === 'export' ? { vat_exception: '47' } : {}),
+    ...(inv.vat_scheme === 'intra' ? { vat_exception: '46' } : inv.vat_scheme === 'export' ? { vat_exception: '47/EX' } : {}),
     customer_name: inv.name,
     ...(inv.email ? { customer_email: inv.email } : {}),
     ...(street ? { customer_street: street } : {}),
     ...(a.postal_code ? { customer_citycode: a.postal_code } : {}),
     ...(a.city ? { customer_city: a.city } : {}),
-    ...(a.country ? { country_id: a.country } : {}),
+    ...(alpha3(a.country) ? { country_id: alpha3(a.country) } : {}),
     ...(inv.buyer_vat ? { customer_vat: inv.buyer_vat } : {}),
-    language_id: inv.locale,
     nota: `Non-web invoice from the website admin (${inv.id})`,
     invoice_lines: inv.lines.map((l) => ({
       name: l.title,

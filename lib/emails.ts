@@ -115,6 +115,14 @@ export function invoiceMail(number: string | number, t: T, subjectKey: 'email.in
   return { subject, html, text: `${subject}\n\n${t('email.invoice_intro')}\n\n${t('email.sign_off')}` };
 }
 
+/** The refund: the amount on its way back, with the credit note attached. */
+export function refundMail(order: Pick<Order, 'number' | 'refunded_amount' | 'total' | 'currency'>, t: T, locale: Locale) {
+  const subject = t('email.refund_subject', { number: order.number });
+  const intro = t('email.refund_intro', { amount: formatPrice(Number(order.refunded_amount ?? order.total), order.currency, locale) });
+  const html = layout(subject, `<p>${nl2br(intro)}</p><p>${nl2br(t('email.sign_off'))}</p>`);
+  return { subject, html, text: `${subject}\n\n${intro}\n\n${t('email.sign_off')}` };
+}
+
 /** Client account: confirm the email after signing up, or choose a new password. */
 export function accountEmail(kind: 'welcome' | 'reset', url: string, t: T) {
   const subject = t(`email.${kind}_subject`);
@@ -138,7 +146,7 @@ export function adminNewOrder(order: Order, items: OrderItem[], oversold: boolea
   const warn =
     (oversold ? box('<strong>Attention:</strong> a piece in this order was already sold out when the payment came in. Contact the client before shipping.') : '') +
     (invoiceProblem
-      ? box(`<strong>No invoice yet:</strong> the invoice could not be made in onFact (${esc(invoiceProblem)}). The client got the order confirmation without it. Open the order in admin to try again; the invoice is emailed to the client once it is made.`)
+      ? box(`<strong>No invoice yet.</strong> onFact did not make the invoice, so the client got the order confirmation without it. Open the order in admin and press “Make invoice in onFact” to try again; the client gets the invoice by email once it is made.<br><span style="color:#777;font-size:12px">Reason given by onFact: ${esc(invoiceProblem.replace(/^onFact:\s*/, ''))}</span>`)
       : '');
   const list = items.map((i) => `${esc(i.title)}${i.variant ? ` (size ${esc(i.variant)})` : ''} × ${i.quantity}${i.made_to_order ? ' <strong>(made to order)</strong>' : ''}`).join('<br>');
   const gift = order.gift_wrap ? `<p><strong>Gift wrap</strong>${order.gift_message ? `<br>Card: “${nl2br(order.gift_message)}”` : ''}</p>` : '';

@@ -38,4 +38,24 @@ describe('invoice PDF', () => {
       expect(Buffer.from(bytes.slice(0, 5)).toString()).toBe('%PDF-');
     }
   });
+  it('renders a credit note for a whole and a partial refund', async () => {
+    const order = {
+      id: 'o', number: 1003, customer_id: null, email: 'a@example.com', name: 'A', phone: null, shipping_address: {}, delivery: 'pickup',
+      billing_address: { country: 'BE' }, locale: 'nl', status: 'refunded', currency: 'EUR', subtotal: 2, shipping: 0, tax: 0.35, total: 2,
+      vat_rate: 21, vat_country: 'BE', vat_scheme: 'belgium', payment_method: 'card', paid_at: '2026-12-01T10:00:00Z', carrier: null,
+      tracking_number: null, tracking_url: null, shipped_at: null, delivered_at: null, gift_wrap: false, gift_message: null, note: null,
+      invoice_number: 'F260006', invoiced_at: '2026-12-01T10:00:00Z', created_at: '2026-12-01T09:50:00Z',
+    } satisfies Order;
+    const items = [{ id: 'i', order_id: 'o', piece_id: 'p', variant_id: null, title: 'Ring sizer', variant: null, image_url: null, unit_price: 2, quantity: 1 }];
+    const seen: string[] = [];
+    const t = (k: string) => (seen.push(k), k);
+    for (const amount of [2, 1.5]) {
+      const bytes = await invoicePdf(order, items, DEMO_SETTINGS, t as never, 'nl', undefined, { number: 'C260001', date: '2026-12-01T12:00:00Z', amount });
+      expect(Buffer.from(bytes.slice(0, 5)).toString()).toBe('%PDF-');
+    }
+    expect(seen).toContain('invoice.credit_title');
+    expect(seen).toContain('invoice.total_refunded');
+    expect(seen).toContain('invoice.refund_line');
+    expect(seen).not.toContain('invoice.thanks');
+  });
 });

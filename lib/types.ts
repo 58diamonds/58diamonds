@@ -253,6 +253,8 @@ export interface OrderItem {
   quantity: number;
   /** Sold while out of stock: made to order, delivery 7-14 days. */
   made_to_order?: boolean;
+  /** How many of this line went back in stock after a refund (migration 0027). */
+  restocked?: number;
 }
 
 export type Delivery = 'ship' | 'pickup';

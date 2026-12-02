@@ -31,3 +31,13 @@ export function alpha3(country: string | null | undefined): string | undefined {
   if (c.length === 3 && Object.values(ALPHA3).includes(c)) return c;
   return ALPHA3[c];
 }
+
+const ALPHA2: Record<string, string> = Object.fromEntries(Object.entries(ALPHA3).map(([two, three]) => [three, two]));
+
+/** "BEL" -> "BE", for addresses read back from onFact. Two-letter codes pass through. */
+export function alpha2(country: string | null | undefined): string | undefined {
+  const c = country?.trim().toUpperCase();
+  if (!c) return undefined;
+  if (c.length === 2) return ALPHA3[c] ? c : undefined;
+  return ALPHA2[c];
+}

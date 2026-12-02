@@ -175,7 +175,7 @@ export async function readOnfactInvoice(id: number): Promise<{ number: string | 
 }
 
 /** onFact amounts come as a number or as { _: amount, EUR: amount }. */
-function amountOf(v: unknown): number | null {
+export function amountOf(v: unknown): number | null {
   if (typeof v === 'number') return v;
   if (typeof v === 'string' && v.trim() && !Number.isNaN(Number(v))) return Number(v);
   if (v && typeof v === 'object' && '_' in v) return amountOf((v as Record<string, unknown>)._);
@@ -197,6 +197,56 @@ export async function markOnfactPaid(id: number, amount: number, currency: strin
     body: JSON.stringify({ payment_account_id: account, date: brusselsDate(paidAt), amount: round(amount), currency_id: currency }),
   });
   return true;
+}
+
+/** One invoice or credit note in onFact's list. */
+export interface OnfactInvoiceSummary {
+  id: number;
+  number: string;
+  name: string;
+  date: string | null;
+  total: number | null;
+  /** Credit notes: onFact's free text, usually "Credit note for invoice F26...". */
+  text?: string | null;
+}
+
+const summaryOf = (i: Record<string, unknown>): OnfactInvoiceSummary => ({
+  id: Number(i.id),
+  number: typeof i.number_formatted === 'string' ? i.number_formatted.trim() : '',
+  name: String(i.customer_name ?? (i.customer as Record<string, unknown> | undefined)?.name ?? ''),
+  date: typeof i.date === 'string' ? i.date.slice(0, 10) : null,
+  total: amountOf(i.total_amount_incl),
+  text: typeof i.text === 'string' && i.text.trim() ? i.text.trim().slice(0, 200) : null,
+});
+
+/**
+ * The invoices or credit notes in onFact (read only), newest first, with a
+ * number. Reads up to `max` in pages of 100; stops when onFact has no more
+ * (or ignores the offset and sends the same page again).
+ */
+export async function listOnfact(kind: 'invoices' | 'creditnotes', max = 100): Promise<OnfactInvoiceSummary[]> {
+  const out: OnfactInvoiceSummary[] = [];
+  const seen = new Set<number>();
+  const size = Math.min(100, max);
+  for (let offset = 0; offset < max; offset += size) {
+    const q = `limit=${size}&offset=${offset}`;
+    const list = await call(`/${kind}.json?${q}&order_by=id:descend`).catch(() => call(`/${kind}.json?${q}`));
+    const items = (Array.isArray(list.items) ? (list.items as Record<string, unknown>[]) : []).map(summaryOf);
+    const fresh = items.filter((i) => i.id && !seen.has(i.id));
+    for (const i of fresh) seen.add(i.id);
+    out.push(...fresh.filter((i) => i.number));
+    const count = typeof list.count === 'number' ? list.count : null;
+    if (items.length < size || !fresh.length || (count != null && seen.size >= count)) break;
+  }
+  return out.sort((a, b) => b.number.localeCompare(a.number));
+}
+
+/** The newest invoices in onFact (read only), with a number. */
+export const listOnfactInvoices = (max = 100) => listOnfact('invoices', max);
+
+/** The whole invoice as onFact has it (read only). */
+export async function readOnfactInvoiceFull(id: number): Promise<Record<string, unknown>> {
+  return call(`/invoices/${id}.json`);
 }
 
 /**

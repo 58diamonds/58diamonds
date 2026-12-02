@@ -203,6 +203,19 @@ describe('non-web invoices', () => {
     await expect(as(ADMIN, `insert into manual_invoices (name, vat_scheme, lines, total) values ('x', 'belgium', '[]', 1)`)).rejects.toThrow();
     await expect(db.exec(`insert into manual_invoices (name, vat_scheme, lines, total) values ('x', 'other', '[]', 1)`)).rejects.toThrow();
   });
+
+  it('keeps non-web credit notes to owners and admins, tied to an invoice', async () => {
+    const { rows } = await db.query<{ id: string }>(`select id from manual_invoices limit 1`);
+    await db.query(`insert into manual_credit_notes (manual_invoice_id, lines, total, tax) values ($1, '[]', 50, 8.68)`, [rows[0].id]);
+    expect((await as(ADMIN, 'select * from manual_credit_notes')).rows).toHaveLength(1);
+    expect((await as(CUSTOMER, 'select * from manual_credit_notes')).rows).toHaveLength(0);
+    expect((await as(EDITOR, 'select * from manual_credit_notes')).rows).toHaveLength(0);
+    await expect(as(ADMIN, `insert into manual_credit_notes (manual_invoice_id, lines, total) values ($1, '[]', 1)`, [rows[0].id])).rejects.toThrow();
+    await expect(db.query(`insert into manual_credit_notes (manual_invoice_id, lines, total) values ($1, '[]', 0)`, [rows[0].id])).rejects.toThrow();
+    await expect(db.exec(`delete from manual_invoices`)).rejects.toThrow();
+    await db.exec(`insert into manual_invoices (name, vat_scheme, lines, total, source, invoice_number) values ('Bijoux SA', 'belgium', '[]', 10, 'onfact', 'F260002')`);
+    await expect(db.exec(`insert into manual_invoices (name, vat_scheme, lines, total, source) values ('x', 'belgium', '[]', 1, 'other')`)).rejects.toThrow();
+  });
 });
 
 describe('wishlist and newsletter', () => {

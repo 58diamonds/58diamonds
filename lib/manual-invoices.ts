@@ -33,6 +33,8 @@ export interface ManualInvoiceInput {
 
 export interface ManualInvoice extends ManualInvoiceInput {
   id: string;
+  /** 'onfact': made directly in onFact and read back to be credited (lib/onfact-invoice-import.ts). */
+  source?: 'admin' | 'onfact';
   invoice_number: string | null;
   issue_date: string;
   total: number;

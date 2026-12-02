@@ -5,7 +5,7 @@ import { creditNoteMail } from './emails';
 import { invoicePdf } from './invoice';
 import { type ManualCreditNote, type ManualCreditNoteInput, checkManualCreditNote, creditLines, manualOnfactCreditNote } from './manual-credit-notes';
 import { loadManualInvoice, manualAsOrder } from './manual-invoices-server';
-import { type OnfactInvoiceSummary, OnfactRefused, createOnfactCreditNote, listOnfact, listOnfactInvoices, onfactConfigured, readOnfactCreditNote, readOnfactInvoiceFull } from './onfact';
+import { type OnfactInvoiceSummary, OnfactRefused, createOnfactCreditNote, listOnfact, listOnfactInvoices, onfactConfigured, readOnfactCreditNote, readOnfactFull, readOnfactInvoiceFull } from './onfact';
 import { type ImportedInvoice, invoiceFromOnfact } from './onfact-invoice-import';
 import { translatorFor } from './orders';
 import { getServiceDb } from './supabase';
@@ -55,6 +55,20 @@ export async function onfactAll(): Promise<{ invoices: OnfactInvoiceSummary[]; c
     return { invoices, creditNotes, error: null };
   } catch (e) {
     return { invoices: [], creditNotes: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** An invoice or credit note made in onFact, read for its details in Admin > Invoices. */
+export async function onfactDetails(kind: 'invoices' | 'creditnotes', onfactId: number): Promise<{ doc?: ImportedInvoice; text?: string | null; error?: string }> {
+  try {
+    const raw = await readOnfactFull(kind, onfactId);
+    // What onFact sends back, for the Vercel logs when a detail is missing (field names only).
+    console.log(`onFact ${kind}/${onfactId} fields:`, Object.keys(raw).join(','));
+    const doc = invoiceFromOnfact(raw);
+    if (!doc) return { error: 'onFact sent no number for it.' };
+    return { doc: { ...doc, total: Math.abs(doc.total), tax: Math.abs(doc.tax) }, text: typeof raw.text === 'string' && raw.text.trim() ? raw.text.trim() : null };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
   }
 }
 

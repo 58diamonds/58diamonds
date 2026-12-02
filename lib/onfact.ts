@@ -213,9 +213,9 @@ export interface OnfactInvoiceSummary {
 const summaryOf = (i: Record<string, unknown>): OnfactInvoiceSummary => ({
   id: Number(i.id),
   number: typeof i.number_formatted === 'string' ? i.number_formatted.trim() : '',
-  name: String(i.customer_name ?? (i.customer as Record<string, unknown> | undefined)?.name ?? ''),
-  date: typeof i.date === 'string' ? i.date.slice(0, 10) : null,
-  total: amountOf(i.total_amount_incl),
+  name: String(i.customer_name ?? (i.customer as Record<string, unknown> | undefined)?.name ?? i.name ?? ''),
+  date: typeof i.date === 'string' ? i.date.slice(0, 10) : typeof i.created === 'string' ? i.created.slice(0, 10) : null,
+  total: amountOf(i.total_amount_incl) ?? amountOf(i.total_incl) ?? amountOf(i.total),
   text: typeof i.text === 'string' && i.text.trim() ? i.text.trim().slice(0, 200) : null,
 });
 
@@ -247,6 +247,11 @@ export const listOnfactInvoices = (max = 100) => listOnfact('invoices', max);
 /** The whole invoice as onFact has it (read only). */
 export async function readOnfactInvoiceFull(id: number): Promise<Record<string, unknown>> {
   return call(`/invoices/${id}.json`);
+}
+
+/** The whole invoice or credit note as onFact has it (read only). */
+export async function readOnfactFull(kind: 'invoices' | 'creditnotes', id: number): Promise<Record<string, unknown>> {
+  return call(`/${kind}/${id}.json`);
 }
 
 /**

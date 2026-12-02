@@ -151,28 +151,32 @@ export default function OrderAdmin() {
         const left = restockable(i);
         const name = `${i.title}${i.variant ? `, size ${i.variant}` : ''}`;
         const set = (v: Partial<RestockLine>) => setRestock((r) => ({ ...r, [i.id]: { ...c, ...v } }));
-        return i.made_to_order ? (
-          <label key={i.id} className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1 accent-[var(--color-gold)]" checked={!!c.not_made} onChange={(e) => set({ not_made: e.target.checked, quantity: e.target.checked ? left : 0 })} />
-            <span>
-              {name} <span className="text-[var(--color-stone)]">(made to order)</span>: not made yet
-              <span className="block text-xs text-[var(--color-stone)]">
-                Ticked, {left === 1 ? 'it goes' : 'they go'} back to “Still sell when out of stock” for this piece. If it was made and comes back, add it to the stock in Pieces.
+        return (
+          <div key={i.id} className="text-sm">
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1 accent-[var(--color-gold)]" checked={c.quantity > 0} onChange={(e) => set({ quantity: e.target.checked ? left : 0, ...(e.target.checked ? {} : { not_made: false }) })} />
+              <span className="flex flex-wrap items-center gap-2">
+                <span>
+                  {name}
+                  {i.made_to_order && <span className="text-[var(--color-stone)]"> (made to order)</span>}
+                </span>
+                {left > 1 && c.quantity > 0 && (
+                  <select value={c.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} className="border border-[var(--color-line)] bg-white px-1 text-sm">
+                    {Array.from({ length: left }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                )}
               </span>
-            </span>
-          </label>
-        ) : (
-          <label key={i.id} className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1 accent-[var(--color-gold)]" checked={c.quantity > 0} onChange={(e) => set({ quantity: e.target.checked ? left : 0 })} />
-            <span className="flex flex-wrap items-center gap-2">
-              {name}: back in stock
-              {left > 1 && c.quantity > 0 && (
-                <select value={c.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} className="border border-[var(--color-line)] bg-white px-1 text-sm">
-                  {Array.from({ length: left }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              )}
-            </span>
-          </label>
+            </label>
+            {i.made_to_order && c.quantity > 0 && (
+              <label className="ml-6 mt-1 flex items-start gap-2">
+                <input type="checkbox" className="mt-1 accent-[var(--color-gold)]" checked={!!c.not_made} onChange={(e) => set({ not_made: e.target.checked })} />
+                <span>
+                  Not made yet
+                  <span className="block text-xs text-[var(--color-stone)]">Then nothing goes into stock: the piece can be sold made to order again instead.</span>
+                </span>
+              </label>
+            )}
+          </div>
         );
       })}
     </div>

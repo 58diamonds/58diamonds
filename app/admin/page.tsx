@@ -129,10 +129,10 @@ function ShopOverview() {
     return { total: kept.reduce((s, o) => s + net(o), 0), count: kept.length };
   };
   const salesRows: [string, ReturnType<typeof sales>][] = [
-    ['Sales this month', sales(since(new Date(now.getFullYear(), now.getMonth(), 1)))],
-    [`Sales in ${now.getFullYear()} so far`, sales(since(new Date(now.getFullYear(), 0, 1)))],
+    ['This month', sales(since(new Date(now.getFullYear(), now.getMonth(), 1)))],
+    ['Year to date', sales(since(new Date(now.getFullYear(), 0, 1)))],
     ['Last 12 months', sales(since(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())))],
-    ['Since the shop opened', sales(data.orders)],
+    ['Lifetime', sales(data.orders)],
   ];
   const low = data.pieces.filter((p) => p.for_sale && p.show_price && p.price != null && pieceStock({ ...p, made_to_order: false }) <= 1);
 
@@ -151,6 +151,7 @@ function ShopOverview() {
           </Link>
         ))}
       </div>
+      <h2 className="font-display mb-3 mt-6 text-2xl">Sales</h2>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {salesRows.map(([label, s]) => (
           <Link key={label} href="/orders" className="border border-[var(--color-line)] bg-white p-5 hover:border-[var(--color-gold)]">

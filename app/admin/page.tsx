@@ -106,9 +106,9 @@ function ShopOverview() {
 
   useEffect(() => {
     const db = getAdminDb();
-    const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString();
     Promise.all([
-      db.from('orders').select('*').neq('status', 'pending').neq('status', 'cancelled').gte('created_at', yearAgo).order('created_at', { ascending: false }),
+      // Every paid order ever, for the lifetime total. A small shop, so one query is fine.
+      db.from('orders').select('*').neq('status', 'pending').neq('status', 'cancelled').order('created_at', { ascending: false }),
       db.from('appointment_requests').select('id', { count: 'exact', head: true }).eq('handled', false),
       db.from('pieces').select('*, piece_variants(*)').eq('visible', true),
       db.from('settings').select('*').eq('id', 1).maybeSingle(),
@@ -120,21 +120,29 @@ function ShopOverview() {
 
   if (!data) return <Loading />;
   const toShip = data.orders.filter((o) => o.status === 'paid' || o.status === 'processing');
-  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-  const paid = data.orders.filter((o) => o.status !== 'refunded');
-  const month = paid.filter((o) => new Date(o.created_at) >= monthStart);
-  const sum = (list: Order[]) => list.reduce((s, o) => s + Number(o.total), 0);
+  const now = new Date();
+  const since = (from: Date) => data.orders.filter((o) => new Date(o.paid_at ?? o.created_at) >= from);
+  // Sales net of refunds: a part refund lowers the total, a full refund brings it to zero.
+  const net = (o: Order) => Math.max(0, Number(o.total) - Number(o.refunded_amount ?? 0));
+  const sales = (list: Order[]) => {
+    const kept = list.filter((o) => o.status !== 'refunded');
+    return { total: kept.reduce((s, o) => s + net(o), 0), count: kept.length };
+  };
+  const salesRows: [string, ReturnType<typeof sales>][] = [
+    ['This month', sales(since(new Date(now.getFullYear(), now.getMonth(), 1)))],
+    ['Year to date', sales(since(new Date(now.getFullYear(), 0, 1)))],
+    ['Last 12 months', sales(since(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())))],
+    ['Lifetime', sales(data.orders)],
+  ];
   const low = data.pieces.filter((p) => p.for_sale && p.show_price && p.price != null && pieceStock({ ...p, made_to_order: false }) <= 1);
 
   return (
     <div>
       <PageTitle title="Overview" />
-      <div className="mb-6 grid gap-4 sm:grid-cols-4">
+      <div className="mb-4 grid gap-4 sm:grid-cols-2">
         {[
           ['To ship', String(toShip.length), '/orders'],
           ['Open requests', String(data.requests), '/requests'],
-          ['Sales this month', formatPrice(sum(month), 'EUR'), '/orders'],
-          ['Newsletter', String(data.subscribers), '/newsletter'],
         ].map(([label, value, href]) => (
           <Link key={label} href={href} className="border border-[var(--color-line)] bg-white p-5 hover:border-[var(--color-gold)]">
             <p className="eyebrow">{label}</p>
@@ -142,6 +150,17 @@ function ShopOverview() {
           </Link>
         ))}
       </div>
+      <h2 className="font-display mb-3 mt-6 text-2xl">Sales</h2>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {salesRows.map(([label, s]) => (
+          <Link key={label} href="/orders" className="border border-[var(--color-line)] bg-white p-5 hover:border-[var(--color-gold)]">
+            <p className="eyebrow">{label}</p>
+            <p className="font-display mt-2 text-3xl">{formatPrice(s.total, 'EUR')}</p>
+            <p className="text-sm text-[var(--color-stone)]">{s.count} {s.count === 1 ? 'order' : 'orders'}</p>
+          </Link>
+        ))}
+      </div>
+      <p className="mb-6 mt-2 text-xs text-[var(--color-stone)]">Sales include VAT and shipping, minus refunds.</p>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <VisitorsCard className="lg:col-span-2" />
@@ -178,9 +197,10 @@ function ShopOverview() {
             </ul>
           )}
         </Card>
-        <Card title="Last 12 months">
-          <p className="font-display text-3xl">{formatPrice(sum(paid), 'EUR')}</p>
-          <p className="text-sm text-[var(--color-stone)]">{paid.length} orders</p>
+        <Card title="Newsletter">
+          <p className="font-display text-3xl">{data.subscribers}</p>
+          <p className="text-sm text-[var(--color-stone)]">{data.subscribers === 1 ? 'subscriber' : 'subscribers'}</p>
+          <Link href="/newsletter" className="mt-3 inline-block text-sm underline underline-offset-4">Open the newsletter</Link>
         </Card>
         <Card title="Switches">
           <ul className="space-y-1 text-sm">

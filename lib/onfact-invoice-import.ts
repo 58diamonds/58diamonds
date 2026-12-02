@@ -28,7 +28,7 @@ const num = (v: unknown) => amountOf(v) ?? 0;
 
 /** The invoice's lines, under whichever key onFact uses. */
 function rawLines(raw: Record<string, unknown>): Record<string, unknown>[] {
-  for (const key of ['invoice_lines', 'lines', 'InvoiceLine', 'invoicelines']) {
+  for (const key of ['invoice_lines', 'creditnote_lines', 'lines', 'InvoiceLine', 'CreditnoteLine', 'invoicelines', 'creditnotelines']) {
     const v = raw[key];
     if (Array.isArray(v)) return v as Record<string, unknown>[];
     if (v && typeof v === 'object' && Array.isArray((v as Record<string, unknown>).items)) return (v as Record<string, unknown>).items as Record<string, unknown>[];

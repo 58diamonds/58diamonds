@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { ManualCreditNoteInput } from '@/lib/manual-credit-notes';
-import { createManualCreditNote, emailManualCreditNote, numberManualCreditNote, onfactAll, onfactOnlyInvoices, previewOnfactInvoice } from '@/lib/manual-credit-notes-server';
+import { createManualCreditNote, emailManualCreditNote, numberManualCreditNote, onfactAll, onfactDetails, onfactOnlyInvoices, previewOnfactInvoice } from '@/lib/manual-credit-notes-server';
 import { getRequestUser, requireManager } from '@/lib/server-auth';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +19,12 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; onfactId?: number; note?: ManualCreditNoteInput };
   if (body.action === 'onfact-list') return NextResponse.json(await onfactOnlyInvoices());
   if (body.action === 'onfact-all') return NextResponse.json(await onfactAll());
+  if (body.action === 'onfact-details') {
+    const id = Number(body.onfactId);
+    const kind = (body as { kind?: string }).kind === 'creditnotes' ? 'creditnotes' : 'invoices';
+    if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: 'No document.' }, { status: 400 });
+    return NextResponse.json(await onfactDetails(kind, id));
+  }
   if (body.action === 'onfact-read') {
     const id = Number(body.onfactId);
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: 'No invoice.' }, { status: 400 });

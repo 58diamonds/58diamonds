@@ -277,7 +277,7 @@ export default function InvoicesAdmin() {
       </span>
       <span className="text-xs text-[var(--color-stone)]">{doc.date ? formatDate(doc.date, 'en') : ''}</span>
       <Badge>onFact</Badge>
-      <span className="w-24 text-right">{doc.total != null ? `${credit ? '−' : ''}${formatPrice(Math.abs(doc.total), 'EUR')}` : ''}</span>
+      <span className="ml-auto w-24 text-right">{doc.total != null ? `${credit ? '−' : ''}${formatPrice(Math.abs(doc.total), 'EUR')}` : ''}</span>
       <span className="flex gap-2" onClick={stop}>
         {!credit && <Button onClick={() => router.push(`/invoices/credit-note?onfact=${doc.id}`)}>Credit note</Button>}
       </span>
@@ -325,7 +325,7 @@ export default function InvoicesAdmin() {
                 {r.kind === 'web' ? <Badge>Website</Badge> : r.inv.source === 'onfact' ? <Badge tone="gold">Made in onFact</Badge> : <Badge tone="gold">Non-web</Badge>}
                 {r.kind === 'manual' && r.inv.emailed_at && <Badge>Emailed</Badge>}
                 {r.kind === 'manual' && credited[r.inv.id] ? <Badge>{fullyCredited(r.inv) ? 'Credited' : 'Part credited'}</Badge> : null}
-                <span className="w-24 text-right">{formatPrice(Number(inv.total), r.kind === 'web' ? r.inv.currency : 'EUR')}</span>
+                <span className="ml-auto w-24 text-right">{formatPrice(Number(inv.total), r.kind === 'web' ? r.inv.currency : 'EUR')}</span>
                 <span className="flex gap-2" onClick={stop}>
                   {inv.invoice_number && !(r.kind === 'manual' && r.inv.source === 'onfact') && (
                     <Button
@@ -399,7 +399,7 @@ export default function InvoicesAdmin() {
                   <span className="text-xs text-[var(--color-stone)]">{date ? formatDate(String(date), 'en') : ''}</span>
                   {c.kind === 'web' ? <Badge>Website</Badge> : <Badge tone="gold">Non-web</Badge>}
                   {c.kind === 'manual' && c.cn.emailed_at && <Badge>Emailed</Badge>}
-                  <span className="w-24 text-right">−{formatPrice(amount, c.kind === 'web' ? c.order.currency : 'EUR')}</span>
+                  <span className="ml-auto w-24 text-right">−{formatPrice(amount, c.kind === 'web' ? c.order.currency : 'EUR')}</span>
                   <span className="flex gap-2" onClick={stop}>
                     {number && (
                       <Button onClick={() => download(c.kind === 'web' ? `/api/invoice/${id}?credit=1` : `/api/admin/manual-credit-note/${id}`, number, 'credit-note')}>

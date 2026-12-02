@@ -10,6 +10,8 @@ import { AdminLogin } from './AdminLogin';
 import { ConfirmHost } from './confirm';
 
 const NAV: { group: string; items: { href: string; label: string }[] }[] = [
+  // The admin opens here; no heading above it.
+  { group: '', items: [{ href: '/', label: 'Overview' }] },
   // The shop screens exist but stay out of the menu until the shop goes live.
   ...(SHOP_LIVE
     ? [{ group: 'Shop', items: [
@@ -23,7 +25,6 @@ const NAV: { group: string; items: { href: string; label: string }[] }[] = [
     { href: '/sections', label: 'Sections and filters' },
   ] },
   { group: 'Website', items: [
-    { href: '/', label: 'Overview' },
     { href: '/home', label: 'Homepage' },
     { href: '/pages', label: 'Pages' },
     { href: '/menu', label: 'Menus' },
@@ -116,8 +117,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const nav = (
     <nav aria-label="Admin" className="space-y-7">
       {NAV.map((g) => ({ ...g, items: g.items.filter((n) => canOpen(role, n.href)) })).filter((g) => g.items.length > 0).map((g) => (
-        <div key={g.group}>
-          <p className="mb-2 px-3 text-[0.62rem] uppercase tracking-[0.28em] text-[var(--color-gold)]">{g.group}</p>
+        <div key={g.group || 'top'}>
+          {g.group && <p className="mb-2 px-3 text-[0.62rem] uppercase tracking-[0.28em] text-[var(--color-gold)]">{g.group}</p>}
           <ul>
             {g.items.map((n) => (
               <li key={n.href}>

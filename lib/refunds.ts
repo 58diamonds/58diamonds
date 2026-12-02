@@ -7,6 +7,7 @@ import { OnfactRefused, createOnfactCreditNote, onfactConfigured, onfactCreditNo
 import { loadOrder, translatorFor } from './orders';
 import { getStripe, toCents } from './stripe';
 import { getServiceDb } from './supabase';
+import { restockLines, type RestockLine } from './restock-lines';
 import type { Order, OrderItem } from './types';
 
 /**
@@ -33,15 +34,19 @@ export function refundProblem(order: Pick<Order, 'status' | 'total' | 'refunded_
 /** Is this the whole amount the client paid? */
 export const isFullRefund = (order: Pick<Order, 'total'>, amount: number) => Math.abs(round(amount) - round(Number(order.total))) < 0.005;
 
-export async function refundOrder(orderId: string, amount: number): Promise<{ ok: boolean; error: string | null; creditNote: string | null; emailed: boolean }> {
+export async function refundOrder(
+  orderId: string,
+  amount: number,
+  restock: RestockLine[] = [],
+): Promise<{ ok: boolean; error: string | null; creditNote: string | null; emailed: boolean; restocked: number; restockError: string | null }> {
   const db = getServiceDb();
   const order = (await loadOrder(orderId)) as (Order & { order_items: OrderItem[]; stripe_payment_intent: string | null }) | null;
-  if (!order) return { ok: false, error: 'Order not found.', creditNote: null, emailed: false };
+  if (!order) return { ok: false, error: 'Order not found.', creditNote: null, emailed: false, restocked: 0, restockError: null };
   amount = round(amount);
   const problem = refundProblem(order, amount);
-  if (problem) return { ok: false, error: problem, creditNote: null, emailed: false };
+  if (problem) return { ok: false, error: problem, creditNote: null, emailed: false, restocked: 0, restockError: null };
   const stripe = getStripe();
-  if (!stripe) return { ok: false, error: 'Stripe is not connected on this site.', creditNote: null, emailed: false };
+  if (!stripe) return { ok: false, error: 'Stripe is not connected on this site.', creditNote: null, emailed: false, restocked: 0, restockError: null };
 
   // Claim the refund so a double click never refunds twice.
   const { data: claimed } = await db
@@ -51,7 +56,7 @@ export async function refundOrder(orderId: string, amount: number): Promise<{ ok
     .is('refunded_at', null)
     .is('refund_started_at', null)
     .select('id');
-  if (!claimed?.length) return { ok: false, error: 'A refund for this order is already under way. Reload the page.', creditNote: null, emailed: false };
+  if (!claimed?.length) return { ok: false, error: 'A refund for this order is already under way. Reload the page.', creditNote: null, emailed: false, restocked: 0, restockError: null };
 
   let refundId: string;
   try {
@@ -65,7 +70,7 @@ export async function refundOrder(orderId: string, amount: number): Promise<{ ok
     await db.from('orders').update({ refund_started_at: null }).eq('id', orderId);
     const msg = e instanceof Error ? e.message : String(e);
     console.error(`Refund for order ${orderId}:`, msg);
-    return { ok: false, error: `Stripe did not make the refund: ${msg}`, creditNote: null, emailed: false };
+    return { ok: false, error: `Stripe did not make the refund: ${msg}`, creditNote: null, emailed: false, restocked: 0, restockError: null };
   }
 
   await db
@@ -79,9 +84,40 @@ export async function refundOrder(orderId: string, amount: number): Promise<{ ok
     })
     .eq('id', orderId);
 
+  const back = await restockOrder(orderId, restock, order.order_items);
   const credit = await issueCreditNote(orderId);
   const emailed = credit.number ? await sendCreditNoteEmail(orderId) : false;
-  return { ok: true, error: credit.error, creditNote: credit.number, emailed };
+  return { ok: true, error: credit.error, creditNote: credit.number, emailed, restocked: back.restocked, restockError: back.error };
+}
+
+/** Can the pieces of this order go back in stock? Only once it was refunded. */
+export function restockProblem(order: Pick<Order, 'status' | 'refunded_at'>): string | null {
+  return order.refunded_at || order.status === 'refunded' ? null : 'Pieces go back in stock only after a refund.';
+}
+
+/**
+ * Puts the chosen pieces back (stock, or the made-to-order count for a piece
+ * that was not made yet). Each line goes back at most once, in one database
+ * call. Never throws.
+ */
+export async function restockOrder(orderId: string, chosen: RestockLine[], items?: OrderItem[]): Promise<{ restocked: number; error: string | null }> {
+  if (!items) {
+    const order = await loadOrder(orderId);
+    if (!order) return { restocked: 0, error: 'Order not found.' };
+    const problem = restockProblem(order);
+    if (problem) return { restocked: 0, error: problem };
+    items = order.order_items;
+  }
+  const byId = Object.fromEntries((chosen ?? []).filter((c) => c?.item).map((c) => [c.item, c]));
+  const lines = restockLines(items, byId);
+  if (!lines.length) return { restocked: 0, error: null };
+  const { data, error } = await getServiceDb().rpc('restock_order', { p_order: orderId, p_lines: lines });
+  if (error) {
+    console.error(`Restock for order ${orderId}:`, error.message);
+    const missing = /restock_order|restocked/.test(error.message) && /does not exist|could not find|schema cache/i.test(error.message);
+    return { restocked: 0, error: missing ? 'Run migration 0027_restock.sql in Supabase first.' : error.message };
+  }
+  return { restocked: Number(data ?? 0), error: null };
 }
 
 /**

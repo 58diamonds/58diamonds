@@ -2,13 +2,14 @@
 
 /* eslint-disable @next/next/no-img-element */
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { OrderStatusBadge, STATUS_LABEL } from '@/components/admin/orders';
 import { Badge, Button, Card, Loading, PageTitle, SelectField, TextField } from '@/components/admin/ui';
 import { adminFetch } from '@/lib/admin-client';
 import { CARRIERS, trackingUrl } from '@/lib/carriers';
 import { formatDate, formatPrice } from '@/lib/format';
 import { getAdminDb } from '@/lib/supabase';
+import { defaultRestock, restockLines, restockable, type RestockLine } from '@/lib/restock-lines';
 import type { Order, OrderItem, OrderStatus } from '@/lib/types';
 import { askConfirm } from '@/components/admin/confirm';
 
@@ -25,6 +26,8 @@ export default function OrderAdmin() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refundAmount, setRefundAmount] = useState('');
+  const [restock, setRestock] = useState<Record<string, RestockLine>>({});
+  const wasFull = useRef<boolean | null>(null);
 
   const load = useCallback(async () => {
     const { data } = await db.from('orders').select('*, order_items(*)').eq('id', id).maybeSingle();
@@ -36,12 +39,26 @@ export default function OrderAdmin() {
       setUrl(o.tracking_url ?? '');
       setNote(o.note ?? '');
       setRefundAmount(Number(o.total).toFixed(2));
+      // Before a refund: the whole amount is filled in, so pieces from stock start ticked.
+      // After one: only a whole refund starts ticked.
+      const full = !o.refunded_at || Math.abs(Number(o.refunded_amount ?? o.total) - Number(o.total)) < 0.005;
+      setRestock(defaultRestock(o.order_items, full));
+      wasFull.current = !o.refunded_at ? true : null;
     }
   }, [db, id]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Switching between a whole and a partial refund resets what goes back in stock.
+  const amountNow = Number(refundAmount.replace(',', '.'));
+  const fullNow = order ? Math.abs(amountNow - Number(order.total)) < 0.005 : true;
+  useEffect(() => {
+    if (!order || order.refunded_at || wasFull.current === null || wasFull.current === fullNow) return;
+    wasFull.current = fullNow;
+    setRestock(defaultRestock(order.order_items, fullNow));
+  }, [fullNow, order]);
 
   if (!order) return <Loading />;
   const money = (n: number) => formatPrice(Number(n), order.currency);
@@ -92,18 +109,74 @@ export default function OrderAdmin() {
     const amount = Number(refundAmount.replace(',', '.'));
     if (!(amount > 0) || amount > Number(order!.total)) return setMessage(`Fill in an amount between 0 and ${money(order!.total)}.`);
     const full = Math.abs(amount - Number(order!.total)) < 0.005;
+    const lines = restockLines(order!.order_items, restock);
+    const back = lines.reduce((n, l) => n + l.quantity, 0);
     const ok = await askConfirm(
-      `Refund ${money(amount)} to ${order!.name || order!.email}${full ? ' (the whole order)' : ''}? Stripe sends the money back to the card or account they paid with, onFact makes the credit note, and the client gets it by email. A refund cannot be undone, and only one refund can be made per order.`,
+      `Refund ${money(amount)} to ${order!.name || order!.email}${full ? ' (the whole order)' : ''}? Stripe sends the money back to the card or account they paid with, onFact makes the credit note, and the client gets it by email. ${back ? `${back} ${back === 1 ? 'piece goes' : 'pieces go'} back in stock.` : 'No piece goes back in stock.'} A refund cannot be undone, and only one refund can be made per order.`,
     );
     if (!ok) return;
     setBusy(true);
-    const res = await adminFetch('/api/admin/refund', { orderId: id, amount }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
+    const res = await adminFetch('/api/admin/refund', { orderId: id, amount, restock: lines }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
     setBusy(false);
+    const stock = res.restockError
+      ? ` The pieces did not go back in stock: ${String(res.restockError)} Use “Put back in stock” below.`
+      : Number(res.restocked) > 0
+        ? ` ${Number(res.restocked)} ${Number(res.restocked) === 1 ? 'piece is' : 'pieces are'} back in stock.`
+        : '';
     if (!res.ok) setMessage(`No refund made: ${String(res.error ?? 'unknown error')}`);
-    else if (res.creditNote) setMessage(`Refunded ${money(amount)}. Credit note ${res.creditNote} made in onFact${res.emailed ? ` and emailed to ${order!.email}` : '. The email to the client could not be sent; check the email settings'}.`);
-    else setMessage(`Refunded ${money(amount)} in Stripe, but the credit note is not made yet: ${String(res.error ?? 'unknown error')} Use “Make credit note in onFact” below.`);
+    else if (res.creditNote) setMessage(`Refunded ${money(amount)}. Credit note ${res.creditNote} made in onFact${res.emailed ? ` and emailed to ${order!.email}` : '. The email to the client could not be sent; check the email settings'}.${stock}`);
+    else setMessage(`Refunded ${money(amount)} in Stripe, but the credit note is not made yet: ${String(res.error ?? 'unknown error')} Use “Make credit note in onFact” below.${stock}`);
     await load();
   }
+
+  async function putBack() {
+    const lines = restockLines(order!.order_items, restock);
+    if (!lines.length) return setMessage('Tick the pieces that go back in stock first.');
+    const back = lines.reduce((n, l) => n + l.quantity, 0);
+    if (!(await askConfirm(`Put ${back} ${back === 1 ? 'piece' : 'pieces'} of order ${order!.number} back in stock?`))) return;
+    setBusy(true);
+    const res = await adminFetch('/api/admin/restock', { orderId: id, restock: lines }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
+    setBusy(false);
+    if (res.error) setMessage(`Nothing went back in stock: ${String(res.error)}`);
+    else setMessage(`${Number(res.restocked)} ${Number(res.restocked) === 1 ? 'piece is' : 'pieces are'} back in stock.`);
+    await load();
+  }
+
+  const leftToRestock = order.order_items.filter((i) => restockable(i) > 0);
+  const restockPicker = (
+    <div className="mt-4 space-y-3 border-t border-[var(--color-line)] pt-3">
+      <p className="text-xs uppercase tracking-wide text-[var(--color-stone)]">Back in stock</p>
+      {leftToRestock.map((i) => {
+        const c = restock[i.id] ?? { item: i.id, quantity: 0, not_made: false };
+        const left = restockable(i);
+        const name = `${i.title}${i.variant ? `, size ${i.variant}` : ''}`;
+        const set = (v: Partial<RestockLine>) => setRestock((r) => ({ ...r, [i.id]: { ...c, ...v } }));
+        return i.made_to_order ? (
+          <label key={i.id} className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={!!c.not_made} onChange={(e) => set({ not_made: e.target.checked, quantity: e.target.checked ? left : 0 })} />
+            <span>
+              {name} <span className="text-[var(--color-stone)]">(made to order)</span>: not made yet
+              <span className="block text-xs text-[var(--color-stone)]">
+                Ticked, {left === 1 ? 'it goes' : 'they go'} back to “Still sell when out of stock” for this piece. If it was made and comes back, add it to the stock in Pieces.
+              </span>
+            </span>
+          </label>
+        ) : (
+          <label key={i.id} className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={c.quantity > 0} onChange={(e) => set({ quantity: e.target.checked ? left : 0 })} />
+            <span className="flex flex-wrap items-center gap-2">
+              {name}: back in stock
+              {left > 1 && c.quantity > 0 && (
+                <select value={c.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} className="border border-[var(--color-line)] bg-white px-1 text-sm">
+                  {Array.from({ length: left }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              )}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
 
   async function retryCreditNote() {
     if (!(await askConfirm(`Make the credit note for order ${order!.number} in onFact now? If the last try said onFact did not answer, first check in onFact that there is no credit note for this order yet.`))) return;
@@ -264,6 +337,19 @@ export default function OrderAdmin() {
                       </div>
                     </div>
                   )}
+                  {order.order_items.some((i) => Number(i.restocked ?? 0) > 0) && (
+                    <p className="mt-2 text-xs text-[var(--color-stone)]">
+                      Back in stock: {order.order_items.filter((i) => Number(i.restocked ?? 0) > 0).map((i) => `${i.restocked} × ${i.title}${i.made_to_order ? ' (made to order)' : ''}`).join(', ')}
+                    </p>
+                  )}
+                  {leftToRestock.length > 0 && (
+                    <>
+                      {restockPicker}
+                      <div className="mt-3">
+                        <Button onClick={putBack} disabled={busy}>Put back in stock</Button>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : order.stripe_payment_intent && ['paid', 'processing', 'shipped', 'delivered'].includes(order.status) ? (
                 <>
@@ -272,10 +358,23 @@ export default function OrderAdmin() {
                     {!order.invoice_number && ' This order has no invoice yet: make the invoice first, or the credit note will wait for it.'}
                   </p>
                   <TextField label={`Amount to refund (${order.currency})`} value={refundAmount} onChange={setRefundAmount} />
+                  {leftToRestock.length > 0 && restockPicker}
                   <div className="mt-3">
                     <Button tone="dark" onClick={refund} disabled={busy}>Refund</Button>
                   </div>
                 </>
+              ) : order.status === 'refunded' ? (
+                <div className="text-sm">
+                  <p className="text-[var(--color-stone)]">Marked as refunded outside this box (for example directly in Stripe), so no credit note was made here.</p>
+                  {leftToRestock.length > 0 && (
+                    <>
+                      {restockPicker}
+                      <div className="mt-3">
+                        <Button onClick={putBack} disabled={busy}>Put back in stock</Button>
+                      </div>
+                    </>
+                  )}
+                </div>
               ) : (
                 <p className="text-sm text-[var(--color-stone)]">This order was not paid through Stripe on the website, so it cannot be refunded here.</p>
               )}

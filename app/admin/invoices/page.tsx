@@ -74,6 +74,27 @@ export default function InvoicesAdmin() {
     const res = await adminFetch('/api/admin/manual-credit-note', { action: 'onfact-details', kind, onfactId }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
     setDetails((d) => ({ ...d, [key]: res as { doc?: ImportedInvoice; text?: string | null; error?: string } }));
   }
+  /** Rows the website has itself: their details are already here. */
+  function toggleLocal(key: string, doc: ImportedInvoice, text: string | null = null) {
+    setDetails(({ [key]: open, ...rest }) => (open ? rest : { ...rest, [key]: { doc, text } }));
+  }
+  const asDoc = (inv: ManualInvoice, over: Partial<ImportedInvoice> = {}): ImportedInvoice => ({
+    onfact_invoice_id: Number(inv.onfact_invoice_id ?? 0),
+    invoice_number: inv.invoice_number ?? '',
+    issue_date: inv.issue_date,
+    name: inv.name,
+    email: inv.email ?? null,
+    address: inv.address ?? {},
+    buyer_vat: inv.buyer_vat ?? null,
+    vat_scheme: inv.vat_scheme,
+    vat_rate: Number(inv.vat_rate),
+    lines: inv.lines,
+    total: Number(inv.total),
+    tax: Number(inv.tax),
+    ...over,
+  });
+  // A click on the row opens or closes its details; buttons and links in it keep their own job.
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
   const [onfact, setOnfact] = useState<{ invoices: OnfactInvoiceSummary[]; creditNotes: OnfactInvoiceSummary[]; error: string | null } | null>(null);
 
   // Everything in onFact, read once: what was made there directly is listed with the website's own.
@@ -207,24 +228,8 @@ export default function InvoicesAdmin() {
   const creditList: (CreditRow | OnfactRow)[] = [...credits, ...(onfact?.creditNotes ?? []).filter((d) => !siteCredits.has(d.number)).map((doc) => ({ kind: 'onfact' as const, doc }))];
   const creditNumber = (c: CreditRow | OnfactRow) => (c.kind === 'onfact' ? c.doc.number : c.kind === 'manual' ? c.cn.credit_note_number : c.order.credit_note_number);
   creditList.sort((a, b) => byNumber(creditNumber(a), creditNumber(b)));
-  const onfactLi = (doc: OnfactInvoiceSummary, credit: boolean) => (
-    <li key={`onfact-${credit ? 'cn' : 'inv'}-${doc.id}`} className="flex flex-wrap items-center gap-x-5 gap-y-2 p-4">
-      <span className="font-display w-28 text-2xl">{doc.number}</span>
-      <span className="min-w-[11rem] flex-1">
-        <span className="block truncate">{doc.name}</span>
-        <span className="block truncate text-xs text-[var(--color-stone)]">{credit ? (doc.text ?? 'Made in onFact') : 'Made in onFact'}</span>
-      </span>
-      <span className="text-xs text-[var(--color-stone)]">{doc.date ? formatDate(doc.date, 'en') : ''}</span>
-      <Badge>onFact</Badge>
-      <span className="w-24 text-right">{doc.total != null ? `${credit ? '−' : ''}${formatPrice(Math.abs(doc.total), 'EUR')}` : ''}</span>
-      <span className="flex gap-2">
-        <Button onClick={() => toggleDetails(`${credit ? 'cn' : 'inv'}-${doc.id}`, credit ? 'creditnotes' : 'invoices', doc.id)}>
-          {details[`${credit ? 'cn' : 'inv'}-${doc.id}`] ? 'Hide' : 'Details'}
-        </Button>
-        {!credit && <Button onClick={() => router.push(`/invoices/credit-note?onfact=${doc.id}`)}>Credit note</Button>}
-      </span>
-      {(() => {
-        const d = details[`${credit ? 'cn' : 'inv'}-${doc.id}`];
+  const detailView = (key: string) => {
+        const d = details[key];
         if (!d) return null;
         if (d === 'loading') return <p className="w-full text-sm text-[var(--color-stone)]">Reading from onFact…</p>;
         if (!d.doc) return <p className="w-full text-sm text-red-800">Could not read it from onFact: {d.error ?? 'unknown error'}</p>;
@@ -258,7 +263,25 @@ export default function InvoicesAdmin() {
             </p>
           </div>
         );
-      })()}
+      };
+  const onfactLi = (doc: OnfactInvoiceSummary, credit: boolean) => (
+    <li
+      key={`onfact-${credit ? 'cn' : 'inv'}-${doc.id}`}
+      className="flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-2 p-4 hover:bg-[var(--color-ivory)]"
+      onClick={() => toggleDetails(`${credit ? 'cn' : 'inv'}-${doc.id}`, credit ? 'creditnotes' : 'invoices', doc.id)}
+    >
+      <span className="font-display w-28 text-2xl">{doc.number}</span>
+      <span className="min-w-[11rem] flex-1">
+        <span className="block truncate">{doc.name}</span>
+        <span className="block truncate text-xs text-[var(--color-stone)]">{credit ? (doc.text ?? 'Made in onFact') : 'Made in onFact'}</span>
+      </span>
+      <span className="text-xs text-[var(--color-stone)]">{doc.date ? formatDate(doc.date, 'en') : ''}</span>
+      <Badge>onFact</Badge>
+      <span className="w-24 text-right">{doc.total != null ? `${credit ? '−' : ''}${formatPrice(Math.abs(doc.total), 'EUR')}` : ''}</span>
+      <span className="flex gap-2" onClick={stop}>
+        {!credit && <Button onClick={() => router.push(`/invoices/credit-note?onfact=${doc.id}`)}>Credit note</Button>}
+      </span>
+      {detailView(`${credit ? 'cn' : 'inv'}-${doc.id}`)}
     </li>
   );
   return (
@@ -270,7 +293,7 @@ export default function InvoicesAdmin() {
         <Button onClick={() => router.push('/invoices/credit-note')}>Non web credit note</Button>
       </PageTitle>
       <Help>
-        All invoices, newest first, with their onFact number: website orders, non-web invoices, and what was made directly in onFact (marked onFact, read from onFact each time). Website orders get their invoice automatically when
+        Tap a row for its details. All invoices, newest first, with their onFact number: website orders, non-web invoices, and what was made directly in onFact (marked onFact, read from onFact each time). Website orders get their invoice automatically when
         they are paid. Non-web invoices are for sales outside the website (in person, to the trade); a non-web credit note cancels one of them, in whole or in part. Credit notes are listed under the invoices.
       </Help>
       {message && <p className="mb-4 text-sm">{message}</p>}
@@ -285,7 +308,11 @@ export default function InvoicesAdmin() {
             const inv = r.inv;
             const error = inv.onfact_error;
             return (
-              <li key={`${r.kind}-${inv.id}`} className="flex flex-wrap items-center gap-x-5 gap-y-2 p-4">
+              <li
+                key={`${r.kind}-${inv.id}`}
+                className="flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-2 p-4 hover:bg-[var(--color-ivory)]"
+                onClick={() => (r.kind === 'web' ? router.push(`/orders/${inv.id}`) : toggleLocal(`m-${inv.id}`, asDoc(r.inv)))}
+              >
                 <span className="font-display w-28 text-2xl">{inv.invoice_number ?? '—'}</span>
                 <span className="min-w-[11rem] flex-1">
                   <span className="block truncate">{inv.name || (r.kind === 'web' ? r.inv.email : '')}</span>
@@ -299,7 +326,7 @@ export default function InvoicesAdmin() {
                 {r.kind === 'manual' && r.inv.emailed_at && <Badge>Emailed</Badge>}
                 {r.kind === 'manual' && credited[r.inv.id] ? <Badge>{fullyCredited(r.inv) ? 'Credited' : 'Part credited'}</Badge> : null}
                 <span className="w-24 text-right">{formatPrice(Number(inv.total), r.kind === 'web' ? r.inv.currency : 'EUR')}</span>
-                <span className="flex gap-2">
+                <span className="flex gap-2" onClick={stop}>
                   {inv.invoice_number && !(r.kind === 'manual' && r.inv.source === 'onfact') && (
                     <Button
                       onClick={() =>
@@ -328,6 +355,7 @@ export default function InvoicesAdmin() {
                     </Button>
                   )}
                 </span>
+                {r.kind === 'manual' && detailView(`m-${inv.id}`)}
               </li>
             );
           })}
@@ -346,7 +374,15 @@ export default function InvoicesAdmin() {
               const date = c.kind === 'manual' ? c.cn.issue_date : (c.order.credit_note_date ?? c.order.refunded_at);
               const amount = c.kind === 'manual' ? c.cn.total : Number(c.order.refunded_amount ?? 0);
               return (
-                <li key={`${c.kind}-${id}`} className="flex flex-wrap items-center gap-x-5 gap-y-2 p-4">
+                <li
+                  key={`${c.kind}-${id}`}
+                  className="flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-2 p-4 hover:bg-[var(--color-ivory)]"
+                  onClick={() =>
+                    c.kind === 'web'
+                      ? router.push(`/orders/${id}`)
+                      : c.inv && toggleLocal(`mc-${id}`, asDoc(c.inv, { lines: c.cn.lines, total: Number(c.cn.total), tax: Number(c.cn.tax), issue_date: c.cn.issue_date }), c.cn.note)
+                  }
+                >
                   <span className="font-display w-28 text-2xl">{number ?? '—'}</span>
                   <span className="min-w-[11rem] flex-1">
                     <span className="block truncate">{name}</span>
@@ -364,7 +400,7 @@ export default function InvoicesAdmin() {
                   {c.kind === 'web' ? <Badge>Website</Badge> : <Badge tone="gold">Non-web</Badge>}
                   {c.kind === 'manual' && c.cn.emailed_at && <Badge>Emailed</Badge>}
                   <span className="w-24 text-right">−{formatPrice(amount, c.kind === 'web' ? c.order.currency : 'EUR')}</span>
-                  <span className="flex gap-2">
+                  <span className="flex gap-2" onClick={stop}>
                     {number && (
                       <Button onClick={() => download(c.kind === 'web' ? `/api/invoice/${id}?credit=1` : `/api/admin/manual-credit-note/${id}`, number, 'credit-note')}>
                         PDF
@@ -386,6 +422,7 @@ export default function InvoicesAdmin() {
                       </Button>
                     )}
                   </span>
+                  {c.kind === 'manual' && detailView(`mc-${id}`)}
                 </li>
               );
             })}

@@ -139,11 +139,10 @@ function ShopOverview() {
   return (
     <div>
       <PageTitle title="Overview" />
-      <div className="mb-4 grid gap-4 sm:grid-cols-3">
+      <div className="mb-4 grid gap-4 sm:grid-cols-2">
         {[
           ['To ship', String(toShip.length), '/orders'],
           ['Open requests', String(data.requests), '/requests'],
-          ['Newsletter', String(data.subscribers), '/newsletter'],
         ].map(([label, value, href]) => (
           <Link key={label} href={href} className="border border-[var(--color-line)] bg-white p-5 hover:border-[var(--color-gold)]">
             <p className="eyebrow">{label}</p>
@@ -197,6 +196,11 @@ function ShopOverview() {
               ))}
             </ul>
           )}
+        </Card>
+        <Card title="Newsletter">
+          <p className="font-display text-3xl">{data.subscribers}</p>
+          <p className="text-sm text-[var(--color-stone)]">{data.subscribers === 1 ? 'subscriber' : 'subscribers'}</p>
+          <Link href="/newsletter" className="mt-3 inline-block text-sm underline underline-offset-4">Open the newsletter</Link>
         </Card>
         <Card title="Switches">
           <ul className="space-y-1 text-sm">

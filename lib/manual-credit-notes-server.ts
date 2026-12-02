@@ -5,7 +5,7 @@ import { creditNoteMail } from './emails';
 import { invoicePdf } from './invoice';
 import { type ManualCreditNote, type ManualCreditNoteInput, checkManualCreditNote, creditLines, manualOnfactCreditNote } from './manual-credit-notes';
 import { loadManualInvoice, manualAsOrder } from './manual-invoices-server';
-import { type OnfactInvoiceSummary, OnfactRefused, createOnfactCreditNote, listOnfactInvoices, onfactConfigured, readOnfactCreditNote, readOnfactInvoiceFull } from './onfact';
+import { type OnfactInvoiceSummary, OnfactRefused, createOnfactCreditNote, listOnfact, listOnfactInvoices, onfactConfigured, readOnfactCreditNote, readOnfactInvoiceFull } from './onfact';
 import { type ImportedInvoice, invoiceFromOnfact } from './onfact-invoice-import';
 import { translatorFor } from './orders';
 import { getServiceDb } from './supabase';
@@ -44,6 +44,17 @@ export async function onfactOnlyInvoices(): Promise<{ invoices: OnfactInvoiceSum
     return { invoices: list.filter((i) => !known.has(i.number)), error: null };
   } catch (e) {
     return { invoices: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Everything in onFact (read only), for Admin > Invoices: up to 1000 invoices and 1000 credit notes. */
+export async function onfactAll(): Promise<{ invoices: OnfactInvoiceSummary[]; creditNotes: OnfactInvoiceSummary[]; error: string | null }> {
+  if (!onfactConfigured()) return { invoices: [], creditNotes: [], error: 'onFact is not connected (ONFACT_API_KEY and ONFACT_COMPANY_UUID in Vercel).' };
+  try {
+    const [invoices, creditNotes] = await Promise.all([listOnfact('invoices', 1000), listOnfact('creditnotes', 1000)]);
+    return { invoices, creditNotes, error: null };
+  } catch (e) {
+    return { invoices: [], creditNotes: [], error: e instanceof Error ? e.message : String(e) };
   }
 }
 

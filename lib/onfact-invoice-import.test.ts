@@ -58,3 +58,29 @@ describe('invoices read back from onFact', () => {
     expect(alpha2('XXX')).toBeUndefined();
   });
 });
+
+describe('reading onFact lists', () => {
+  it('reads page after page, and stops when onFact ignores the offset', async () => {
+    const { listOnfact } = await import('./onfact');
+    process.env.ONFACT_API_KEY = 'k';
+    process.env.ONFACT_COMPANY_UUID = 'u';
+    const all = Array.from({ length: 150 }, (_, i) => ({ id: 150 - i, number_formatted: `F26${String(150 - i).padStart(4, '0')}`, customer_name: 'X', total_amount_incl: 10 }));
+    const urls: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      const offset = Number(new URL(url).searchParams.get('offset'));
+      return new Response(JSON.stringify({ count: 150, items: all.slice(offset, offset + 100) }));
+    }) as typeof fetch;
+    try {
+      const list = await listOnfact('creditnotes', 1000);
+      expect(list).toHaveLength(150);
+      expect(list[0].number).toBe('F260150');
+      expect(urls).toHaveLength(2);
+      globalThis.fetch = (async () => new Response(JSON.stringify({ items: all.slice(0, 100) }))) as typeof fetch;
+      expect(await listOnfact('invoices', 1000)).toHaveLength(100);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});

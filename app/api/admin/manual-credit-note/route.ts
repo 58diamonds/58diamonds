@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { ManualCreditNoteInput } from '@/lib/manual-credit-notes';
-import { createManualCreditNote, emailManualCreditNote, numberManualCreditNote, onfactOnlyInvoices, previewOnfactInvoice } from '@/lib/manual-credit-notes-server';
+import { createManualCreditNote, emailManualCreditNote, numberManualCreditNote, onfactAll, onfactOnlyInvoices, previewOnfactInvoice } from '@/lib/manual-credit-notes-server';
 import { getRequestUser, requireManager } from '@/lib/server-auth';
 
 export const dynamic = 'force-dynamic';
@@ -11,12 +11,14 @@ export const dynamic = 'force-dynamic';
  *   { action: 'retry', id }     tries onFact again after a failure
  *   { action: 'email', id }     emails the PDF to the client
  *   { action: 'onfact-list' }   invoices made directly in onFact (read only)
+ *   { action: 'onfact-all' }    every invoice and credit note in onFact (read only)
  *   { action: 'onfact-read', onfactId }  one of them, as the website reads it
  */
 export async function POST(req: Request) {
   if (!(await requireManager(req))) return NextResponse.json({ error: 'Not authorised.' }, { status: 401 });
   const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; onfactId?: number; note?: ManualCreditNoteInput };
   if (body.action === 'onfact-list') return NextResponse.json(await onfactOnlyInvoices());
+  if (body.action === 'onfact-all') return NextResponse.json(await onfactAll());
   if (body.action === 'onfact-read') {
     const id = Number(body.onfactId);
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: 'No invoice.' }, { status: 400 });

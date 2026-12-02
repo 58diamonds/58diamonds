@@ -40,8 +40,12 @@ export default function NewCreditNote() {
     ]).then(([inv, cns]) => {
       setInvoices((inv.data ?? []) as ManualInvoice[]);
       setNotes((cns.data ?? []) as never);
-      const wanted = new URLSearchParams(window.location.search).get('invoice');
+      const params = new URLSearchParams(window.location.search);
+      const wanted = params.get('invoice');
       if (wanted) setCn((v) => ({ ...v, invoice_id: wanted }));
+      // From Admin > Invoices: an invoice made directly in onFact.
+      const fromList = Number(params.get('onfact'));
+      if (Number.isInteger(fromList) && fromList > 0) choose(`onfact:${fromList}`);
     });
     adminFetch('/api/admin/manual-credit-note', { action: 'onfact-list' })
       .then((res: Record<string, unknown>) => {
@@ -117,6 +121,9 @@ export default function NewCreditNote() {
                     value: i.id,
                     label: `${i.invoice_number} · ${i.name} · ${formatPrice(Number(i.total), 'EUR')}${i.source === 'onfact' ? ' (from onFact)' : ''}`,
                   })),
+                  ...(preview && !(fromOnfact ?? []).some((i) => i.id === preview.onfact_invoice_id)
+                    ? [{ value: `onfact:${preview.onfact_invoice_id}`, label: `${preview.invoice_number} · ${preview.name} · ${formatPrice(preview.total, 'EUR')} (onFact)` }]
+                    : []),
                   ...(fromOnfact ?? []).map((i) => ({
                     value: `onfact:${i.id}`,
                     label: `${i.number} · ${i.name} · ${i.total != null ? formatPrice(i.total, 'EUR') : ''} (onFact)`,

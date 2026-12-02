@@ -10,6 +10,18 @@ import { AdminLogin } from './AdminLogin';
 import { ConfirmHost } from './confirm';
 
 const NAV: { group: string; items: { href: string; label: string }[] }[] = [
+  // The shop screens exist but stay out of the menu until the shop goes live.
+  ...(SHOP_LIVE
+    ? [{ group: 'Shop', items: [
+        { href: '/orders', label: 'Orders' },
+        { href: '/invoices', label: 'Invoices' },
+        { href: '/clients', label: 'Clients' },
+      ] }]
+    : []),
+  { group: 'Collection', items: [
+    { href: '/pieces', label: 'Pieces' },
+    { href: '/sections', label: 'Sections and filters' },
+  ] },
   { group: 'Website', items: [
     { href: '/', label: 'Overview' },
     { href: '/home', label: 'Homepage' },
@@ -20,18 +32,6 @@ const NAV: { group: string; items: { href: string; label: string }[] }[] = [
     { href: '/press', label: 'Press' },
     { href: '/instagram', label: 'Instagram' },
   ] },
-  { group: 'Collection', items: [
-    { href: '/pieces', label: 'Pieces' },
-    { href: '/sections', label: 'Sections and filters' },
-  ] },
-  // The shop screens exist but stay out of the menu until the shop goes live.
-  ...(SHOP_LIVE
-    ? [{ group: 'Shop', items: [
-        { href: '/orders', label: 'Orders' },
-        { href: '/invoices', label: 'Invoices' },
-        { href: '/clients', label: 'Clients' },
-      ] }]
-    : []),
   { group: 'Contact', items: [
     { href: '/requests', label: 'Appointment requests' },
     { href: '/agenda', label: 'Agenda' },

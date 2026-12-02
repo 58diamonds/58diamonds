@@ -153,7 +153,7 @@ export default function OrderAdmin() {
         const set = (v: Partial<RestockLine>) => setRestock((r) => ({ ...r, [i.id]: { ...c, ...v } }));
         return i.made_to_order ? (
           <label key={i.id} className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={!!c.not_made} onChange={(e) => set({ not_made: e.target.checked, quantity: e.target.checked ? left : 0 })} />
+            <input type="checkbox" className="mt-1 accent-[var(--color-gold)]" checked={!!c.not_made} onChange={(e) => set({ not_made: e.target.checked, quantity: e.target.checked ? left : 0 })} />
             <span>
               {name} <span className="text-[var(--color-stone)]">(made to order)</span>: not made yet
               <span className="block text-xs text-[var(--color-stone)]">
@@ -163,7 +163,7 @@ export default function OrderAdmin() {
           </label>
         ) : (
           <label key={i.id} className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={c.quantity > 0} onChange={(e) => set({ quantity: e.target.checked ? left : 0 })} />
+            <input type="checkbox" className="mt-1 accent-[var(--color-gold)]" checked={c.quantity > 0} onChange={(e) => set({ quantity: e.target.checked ? left : 0 })} />
             <span className="flex flex-wrap items-center gap-2">
               {name}: back in stock
               {left > 1 && c.quantity > 0 && (

@@ -175,7 +175,7 @@ export async function readOnfactInvoice(id: number): Promise<{ number: string | 
 }
 
 /** onFact amounts come as a number or as { _: amount, EUR: amount }. */
-function amountOf(v: unknown): number | null {
+export function amountOf(v: unknown): number | null {
   if (typeof v === 'number') return v;
   if (typeof v === 'string' && v.trim() && !Number.isNaN(Number(v))) return Number(v);
   if (v && typeof v === 'object' && '_' in v) return amountOf((v as Record<string, unknown>)._);
@@ -197,6 +197,35 @@ export async function markOnfactPaid(id: number, amount: number, currency: strin
     body: JSON.stringify({ payment_account_id: account, date: brusselsDate(paidAt), amount: round(amount), currency_id: currency }),
   });
   return true;
+}
+
+/** One invoice in onFact's list, for choosing one to credit. */
+export interface OnfactInvoiceSummary {
+  id: number;
+  number: string;
+  name: string;
+  date: string | null;
+  total: number | null;
+}
+
+/** The newest invoices in onFact (read only), with a number. */
+export async function listOnfactInvoices(limit = 100): Promise<OnfactInvoiceSummary[]> {
+  const list = await call(`/invoices.json?limit=${limit}&order_by=id:descend`).catch(() => call(`/invoices.json?limit=${limit}`));
+  const items = Array.isArray(list.items) ? (list.items as Record<string, unknown>[]) : [];
+  return items
+    .map((i) => ({
+      id: Number(i.id),
+      number: typeof i.number_formatted === 'string' ? i.number_formatted.trim() : '',
+      name: String(i.customer_name ?? (i.customer as Record<string, unknown> | undefined)?.name ?? ''),
+      date: typeof i.date === 'string' ? i.date.slice(0, 10) : null,
+      total: amountOf(i.total_amount_incl),
+    }))
+    .filter((i) => i.id && i.number);
+}
+
+/** The whole invoice as onFact has it (read only). */
+export async function readOnfactInvoiceFull(id: number): Promise<Record<string, unknown>> {
+  return call(`/invoices/${id}.json`);
 }
 
 /**

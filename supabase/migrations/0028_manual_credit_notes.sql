@@ -3,6 +3,11 @@
 -- outside the website). The number comes from onFact like the website's credit
 -- notes (lib/refunds.ts). Several credit notes may correct one invoice, as long
 -- as together they stay within its total. Rows are written only by the server.
+-- An invoice made directly in onFact can be credited too: the website reads
+-- it from onFact and keeps a copy here, marked source 'onfact'.
+alter table manual_invoices
+  add column if not exists source text not null default 'admin' check (source in ('admin', 'onfact'));
+
 create table if not exists manual_credit_notes (
   id                   uuid        primary key default gen_random_uuid(),
   manual_invoice_id    uuid        not null references manual_invoices (id) on delete restrict,

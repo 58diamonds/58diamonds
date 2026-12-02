@@ -5,7 +5,8 @@ import { creditNoteMail } from './emails';
 import { invoicePdf } from './invoice';
 import { type ManualCreditNote, type ManualCreditNoteInput, checkManualCreditNote, creditLines, manualOnfactCreditNote } from './manual-credit-notes';
 import { loadManualInvoice, manualAsOrder } from './manual-invoices-server';
-import { OnfactRefused, createOnfactCreditNote, onfactConfigured, readOnfactCreditNote } from './onfact';
+import { type OnfactInvoiceSummary, OnfactRefused, createOnfactCreditNote, listOnfactInvoices, onfactConfigured, readOnfactCreditNote, readOnfactInvoiceFull } from './onfact';
+import { type ImportedInvoice, invoiceFromOnfact } from './onfact-invoice-import';
 import { translatorFor } from './orders';
 import { getServiceDb } from './supabase';
 import type { OrderItem } from './types';
@@ -25,8 +26,67 @@ async function notesFor(invoiceId: string): Promise<ManualCreditNote[]> {
   return (data ?? []).map(asNote);
 }
 
+/** Invoice numbers the website already has (website orders and non-web invoices). */
+async function numbersOnSite(): Promise<Set<string>> {
+  const db = getServiceDb();
+  const [orders, manual] = await Promise.all([
+    db.from('orders').select('invoice_number').not('invoice_number', 'is', null).limit(5000),
+    db.from('manual_invoices').select('invoice_number').not('invoice_number', 'is', null).limit(5000),
+  ]);
+  return new Set([...(orders.data ?? []), ...(manual.data ?? [])].map((r) => String(r.invoice_number)));
+}
+
+/** The newest invoices in onFact that were made there, not on the website. */
+export async function onfactOnlyInvoices(): Promise<{ invoices: OnfactInvoiceSummary[]; error: string | null }> {
+  if (!onfactConfigured()) return { invoices: [], error: 'onFact is not connected (ONFACT_API_KEY and ONFACT_COMPANY_UUID in Vercel).' };
+  try {
+    const [list, known] = await Promise.all([listOnfactInvoices(), numbersOnSite()]);
+    return { invoices: list.filter((i) => !known.has(i.number)), error: null };
+  } catch (e) {
+    return { invoices: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** One onFact invoice as the website reads it, to show before crediting it. */
+export async function previewOnfactInvoice(onfactId: number): Promise<{ invoice?: ImportedInvoice; error?: string }> {
+  try {
+    const invoice = invoiceFromOnfact(await readOnfactInvoiceFull(onfactId));
+    return invoice ? { invoice } : { error: 'This onFact invoice has no number.' };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Keeps a copy of an onFact invoice in manual_invoices (once) and returns its id there. */
+async function importOnfactInvoice(onfactId: number, locale: 'en' | 'nl' | 'fr', userId: string | null): Promise<{ id?: string; error?: string }> {
+  const db = getServiceDb();
+  const { data: have } = await db.from('manual_invoices').select('id').eq('onfact_invoice_id', onfactId).maybeSingle();
+  if (have) return { id: have.id };
+  const read = await previewOnfactInvoice(onfactId);
+  if (!read.invoice) return { error: read.error };
+  const { data: order } = await db.from('orders').select('number').eq('invoice_number', read.invoice.invoice_number).maybeSingle();
+  if (order) return { error: `Invoice ${read.invoice.invoice_number} belongs to website order ${order.number}: refund it from the order instead.` };
+  const { data, error } = await db
+    .from('manual_invoices')
+    .insert({ ...read.invoice, locale: ['en', 'nl', 'fr'].includes(locale) ? locale : 'nl', source: 'onfact', note: null, created_by: userId })
+    .select('id')
+    .single();
+  if (error?.code === '23505') {
+    const { data: again } = await db.from('manual_invoices').select('id').eq('onfact_invoice_id', onfactId).maybeSingle();
+    if (again) return { id: again.id };
+  }
+  if (error || !data) return { error: /source/.test(error?.message ?? '') ? 'Run migration 0028_manual_credit_notes.sql in Supabase first.' : (error?.message ?? 'Could not save.') };
+  return { id: data.id };
+}
+
 /** Saves the credit note, then gets the number from onFact. */
 export async function createManualCreditNote(input: ManualCreditNoteInput, userId: string | null): Promise<{ note?: ManualCreditNote; error?: string }> {
+  if (input && !input.invoice_id && Number(input.onfact_id) > 0) {
+    if (!onfactConfigured()) return { error: 'onFact is not connected (ONFACT_API_KEY and ONFACT_COMPANY_UUID in Vercel).' };
+    const imported = await importOnfactInvoice(Number(input.onfact_id), input.locale ?? 'nl', userId);
+    if (!imported.id) return { error: imported.error ?? 'Could not read the invoice from onFact.' };
+    input = { ...input, invoice_id: imported.id };
+  }
   if (!input?.invoice_id || !/^[0-9a-f-]{36}$/i.test(input.invoice_id)) return { error: 'Choose the invoice to credit.' };
   const [inv, earlier] = await Promise.all([loadManualInvoice(input.invoice_id), notesFor(input.invoice_id)]);
   const problem = checkManualCreditNote(input, inv, earlier);

@@ -10,7 +10,12 @@ import { type ManualInvoice, type ManualLine, manualOnfactInvoice, rateOf } from
  */
 
 export interface ManualCreditNoteInput {
+  /** A non-web invoice on the website, or empty with onfact_id. */
   invoice_id: string;
+  /** An invoice made directly in onFact: the website reads it first (its id in onFact). */
+  onfact_id?: number;
+  /** With onfact_id: the language of the credit note. */
+  locale?: 'en' | 'nl' | 'fr';
   issue_date?: string;
   /** true: the whole invoice (its lines are copied). false: one line for `amount`. */
   full: boolean;

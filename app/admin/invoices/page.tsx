@@ -200,12 +200,12 @@ export default function InvoicesAdmin() {
                   {error && <span className="mt-1 block text-xs text-red-800">{error}</span>}
                 </span>
                 <span className="text-xs text-[var(--color-stone)]">{formatDate(String(dateOf(r)), 'en')}</span>
-                {r.kind === 'web' ? <Badge>Website</Badge> : <Badge tone="gold">Non-web</Badge>}
+                {r.kind === 'web' ? <Badge>Website</Badge> : r.inv.source === 'onfact' ? <Badge tone="gold">Made in onFact</Badge> : <Badge tone="gold">Non-web</Badge>}
                 {r.kind === 'manual' && r.inv.emailed_at && <Badge>Emailed</Badge>}
                 {r.kind === 'manual' && credited[r.inv.id] ? <Badge>{fullyCredited(r.inv) ? 'Credited' : 'Part credited'}</Badge> : null}
                 <span className="w-24 text-right">{formatPrice(Number(inv.total), r.kind === 'web' ? r.inv.currency : 'EUR')}</span>
                 <span className="flex gap-2">
-                  {inv.invoice_number && (
+                  {inv.invoice_number && !(r.kind === 'manual' && r.inv.source === 'onfact') && (
                     <Button
                       onClick={() =>
                         download(r.kind === 'web' ? `/api/invoice/${inv.id}` : `/api/admin/manual-invoice/${inv.id}`, inv.invoice_number as string)
@@ -220,7 +220,7 @@ export default function InvoicesAdmin() {
                     </Link>
                   ) : inv.invoice_number ? (
                     <>
-                      {r.inv.email && (
+                      {r.inv.email && r.inv.source !== 'onfact' && (
                         <Button onClick={() => act(r.inv, 'email')} disabled={busy === inv.id}>
                           Email
                         </Button>

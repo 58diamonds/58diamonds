@@ -213,6 +213,8 @@ describe('non-web invoices', () => {
     await expect(as(ADMIN, `insert into manual_credit_notes (manual_invoice_id, lines, total) values ($1, '[]', 1)`, [rows[0].id])).rejects.toThrow();
     await expect(db.query(`insert into manual_credit_notes (manual_invoice_id, lines, total) values ($1, '[]', 0)`, [rows[0].id])).rejects.toThrow();
     await expect(db.exec(`delete from manual_invoices`)).rejects.toThrow();
+    await db.exec(`insert into manual_invoices (name, vat_scheme, lines, total, source, invoice_number) values ('Bijoux SA', 'belgium', '[]', 10, 'onfact', 'F260002')`);
+    await expect(db.exec(`insert into manual_invoices (name, vat_scheme, lines, total, source) values ('x', 'belgium', '[]', 1, 'other')`)).rejects.toThrow();
   });
 });
 

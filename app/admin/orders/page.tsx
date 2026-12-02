@@ -44,6 +44,7 @@ export default function OrdersAdmin() {
         <Button tone="dark" onClick={() => router.push('/invoices/new')}>
           Non web invoice
         </Button>
+        <Button onClick={() => router.push('/invoices/credit-note')}>Non web credit note</Button>
       </PageTitle>
       <Help>Paid orders appear here as soon as the payment is through. Open one to add the tracking number; the client gets an email with the link.</Help>
       <div className="mb-5 flex flex-wrap items-center gap-2">

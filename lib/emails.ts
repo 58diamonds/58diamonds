@@ -115,6 +115,14 @@ export function invoiceMail(number: string | number, t: T, subjectKey: 'email.in
   return { subject, html, text: `${subject}\n\n${t('email.invoice_intro')}\n\n${t('email.sign_off')}` };
 }
 
+/** A non-web credit note, with the PDF attached. */
+export function creditNoteMail(number: string, invoice: string, t: T) {
+  const subject = t('email.credit_manual_subject', { number });
+  const intro = t('email.credit_manual_intro', { invoice });
+  const html = layout(subject, `<p>${nl2br(intro)}</p><p>${nl2br(t('email.sign_off'))}</p>`);
+  return { subject, html, text: `${subject}\n\n${intro}\n\n${t('email.sign_off')}` };
+}
+
 /** The refund: the amount on its way back, with the credit note attached. */
 export function refundMail(order: Pick<Order, 'number' | 'refunded_amount' | 'total' | 'currency'>, t: T, locale: Locale) {
   const subject = t('email.refund_subject', { number: order.number });

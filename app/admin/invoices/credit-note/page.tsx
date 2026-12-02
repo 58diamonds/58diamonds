@@ -1,0 +1,166 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { askConfirm } from '@/components/admin/confirm';
+import { Button, Card, Help, Loading, PageTitle, SelectField, TextField, inputCls } from '@/components/admin/ui';
+import { adminFetch } from '@/lib/admin-client';
+import { formatDate, formatPrice } from '@/lib/format';
+import { type ManualCreditNote, type ManualCreditNoteInput, checkManualCreditNote, leftToCredit } from '@/lib/manual-credit-notes';
+import type { ManualInvoice } from '@/lib/manual-invoices';
+import { getAdminDb } from '@/lib/supabase';
+
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+
+/**
+ * Admin > Invoices > Non web credit note: cancels a non-web invoice in whole
+ * or in part. The number comes from onFact. No payment goes through the
+ * website: return the money the way it was paid.
+ */
+export default function NewCreditNote() {
+  const router = useRouter();
+  const db = getAdminDb();
+  const [invoices, setInvoices] = useState<ManualInvoice[] | null>(null);
+  const [notes, setNotes] = useState<Pick<ManualCreditNote, 'manual_invoice_id' | 'total'>[]>([]);
+  const [cn, setCn] = useState<ManualCreditNoteInput>({ invoice_id: '', issue_date: today(), full: true, title: '', amount: undefined, note: '' });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (patch: Partial<ManualCreditNoteInput>) => setCn((v) => ({ ...v, ...patch }));
+
+  useEffect(() => {
+    Promise.all([
+      db.from('manual_invoices').select('*').not('invoice_number', 'is', null).order('invoice_number', { ascending: false }).limit(1000),
+      db.from('manual_credit_notes').select('manual_invoice_id, total').limit(5000),
+    ]).then(([inv, cns]) => {
+      setInvoices((inv.data ?? []) as ManualInvoice[]);
+      setNotes((cns.data ?? []) as never);
+      const wanted = new URLSearchParams(window.location.search).get('invoice');
+      if (wanted) setCn((v) => ({ ...v, invoice_id: wanted }));
+    });
+  }, [db]);
+
+  if (!invoices) return <Loading />;
+  const inv = invoices.find((i) => i.id === cn.invoice_id) ?? null;
+  const earlier = notes.filter((n) => n.manual_invoice_id === cn.invoice_id);
+  const left = inv ? leftToCredit(inv, earlier) : 0;
+  const full = cn.full && earlier.length === 0;
+  const amount = full ? Number(inv?.total ?? 0) : Number(cn.amount ?? 0);
+
+  async function save() {
+    const input = { ...cn, full };
+    const problem = checkManualCreditNote(input, inv, earlier);
+    if (problem || !inv) return setError(problem);
+    setError(null);
+    if (
+      !(await askConfirm(
+        `Make a credit note of ${formatPrice(amount, 'EUR')} for invoice ${inv.invoice_number} (${inv.name})? This takes the next credit note number in onFact and can't be deleted afterwards.`,
+      ))
+    )
+      return;
+    setBusy(true);
+    const res = await adminFetch('/api/admin/manual-credit-note', { action: 'create', note: input }).catch((e: Error): Record<string, unknown> => ({ error: e.message }));
+    setBusy(false);
+    if (res.error) return setError(String(res.error));
+    router.push('/invoices');
+  }
+
+  return (
+    <div className="max-w-3xl">
+      <PageTitle title="Non web credit note" back={{ href: '/invoices', label: 'Invoices' }} />
+      <Help>
+        Cancels a non-web invoice, in whole or in part. It gets the next credit note number from onFact and the same design as the invoices. Nothing is paid back
+        through the website: return the money the way the client paid. Website orders are refunded from their order page instead.
+      </Help>
+      {invoices.length === 0 ? (
+        <p className="text-sm text-[var(--color-stone)]">No non-web invoices with a number yet.</p>
+      ) : (
+        <div className="space-y-6">
+          <Card title="Invoice">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SelectField
+                label="Invoice to credit"
+                value={cn.invoice_id}
+                onChange={(v) => set({ invoice_id: v })}
+                options={[
+                  { value: '', label: 'Choose…' },
+                  ...invoices.map((i) => ({
+                    value: i.id,
+                    label: `${i.invoice_number} · ${i.name} · ${formatPrice(Number(i.total), 'EUR')}`,
+                  })),
+                ]}
+              />
+              <TextField label="Date" type="date" value={cn.issue_date ?? ''} onChange={(v) => set({ issue_date: v })} />
+            </div>
+            {inv && (
+              <p className="mt-4 text-sm text-[var(--color-stone)]">
+                {formatDate(inv.issue_date, 'en')}: {inv.lines.map((l) => l.title).join(', ')}.{' '}
+                {earlier.length > 0 ? `Already credited ${formatPrice(Number(inv.total) - left, 'EUR')}, left ${formatPrice(left, 'EUR')}.` : ''}
+              </p>
+            )}
+          </Card>
+          {inv && left > 0 && (
+            <Card title="What to credit">
+              <div className="space-y-4">
+                {earlier.length === 0 && (
+                  <label className="flex items-center gap-3 text-sm">
+                    <input type="radio" name="what" checked={cn.full} onChange={() => set({ full: true })} />
+                    The whole invoice ({formatPrice(Number(inv.total), 'EUR')}), with the same lines
+                  </label>
+                )}
+                <label className="flex items-center gap-3 text-sm">
+                  <input type="radio" name="what" checked={!full} onChange={() => set({ full: false })} />
+                  Part of it
+                </label>
+                {!full && (
+                  <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+                    <TextField
+                      label="Line on the credit note (optional)"
+                      value={cn.title ?? ''}
+                      onChange={(v) => set({ title: v })}
+                      placeholder="Partial refund"
+                      hint="Empty: “Partial refund” in the invoice’s language."
+                    />
+                    <label className="block">
+                      <span className="text-sm">{inv.vat_scheme === 'belgium' ? 'Amount, VAT included (€)' : 'Amount (€)'}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={left}
+                        step="0.01"
+                        value={cn.amount ?? ''}
+                        onChange={(e) => set({ amount: e.target.value === '' ? undefined : Number(e.target.value) })}
+                        className={inputCls}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
+          {inv && left > 0 && (
+            <Card title="Note on the credit note">
+              <TextField
+                label="Note (optional)"
+                multiline
+                rows={3}
+                value={cn.note ?? ''}
+                onChange={(v) => set({ note: v })}
+                hint="Printed under the total, for example “Ring returned on 2 December, refunded by bank transfer”."
+              />
+            </Card>
+          )}
+          {inv && left > 0 && (
+            <div className="flex flex-wrap items-center gap-4">
+              <p className="text-lg">Credit note {formatPrice(amount, 'EUR')}</p>
+              <Button tone="dark" onClick={save} disabled={busy}>
+                {busy ? 'Making…' : 'Make credit note'}
+              </Button>
+            </div>
+          )}
+          {inv && left <= 0 && <p className="text-sm">Invoice {inv.invoice_number} is already fully credited.</p>}
+          {error && <p className="text-sm text-red-800">{error}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

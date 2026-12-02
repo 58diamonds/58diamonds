@@ -204,7 +204,7 @@ export async function invoicePdf(
   locale: Locale,
   /** A non-web invoice (Admin > Invoices): no order, payment or shipping lines; an optional note under the total. */
   manual?: { note?: string | null },
-  /** A credit note for a refund (lib/refunds.ts): its own number and date, the amount refunded. */
+  /** A credit note for a refund (lib/refunds.ts) or a non-web credit note (lib/manual-credit-notes-server.ts): its own number and date, the amount credited. */
   credit?: { number: string; date: string; amount: number },
 ): Promise<Uint8Array> {
   if (credit) {
@@ -239,7 +239,8 @@ export async function invoicePdf(
         [t('invoice.credit_number'), credit.number],
         [t('invoice.date'), formatDate(credit.date, locale)],
         [t('invoice.credits_invoice'), order.invoice_number ?? '-'],
-        [t('invoice.order'), String(order.number)],
+        // A non-web credit note has no website order.
+        ...(manual ? [] : ([[t('invoice.order'), String(order.number)]] as [string, string][])),
       ]
     : [
     [t('invoice.number'), order.invoice_number ?? '-'],
@@ -347,7 +348,7 @@ export async function invoicePdf(
   y += 4;
   page.drawLine({ start: { x: tl, y }, end: { x: right, y }, thickness: 0.6, color: GOLD });
   y -= 20;
-  draw(page, t(credit ? 'invoice.total_refunded' : manual ? 'invoice.total' : 'invoice.total_paid'), tl, y + 3, capsOpts(k));
+  draw(page, t(credit && !manual ? 'invoice.total_refunded' : manual ? 'invoice.total' : 'invoice.total_paid'), tl, y + 3, capsOpts(k));
   draw(page, money(order.total), right, y, { font: f.serif, size: 17, align: 'right' });
 
   // Non-web invoices: Farah's own note (payment terms, consignment, certificate...).

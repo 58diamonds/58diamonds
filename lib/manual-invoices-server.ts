@@ -100,9 +100,8 @@ export async function numberManualInvoice(id: string, retry = false): Promise<{ 
   return { number: made.number, error: warning };
 }
 
-/** The invoice drawn with the same design as the website's (lib/invoice.ts). */
-export async function manualInvoicePdf(inv: ManualInvoice): Promise<Uint8Array> {
-  const [{ t, locale }, settings] = await Promise.all([translatorFor(inv.locale), getSettings()]);
+/** A non-web invoice in the shape of a website order, for the PDF (lib/invoice.ts). */
+export function manualAsOrder(inv: ManualInvoice): { order: Order; items: OrderItem[] } {
   const order = {
     id: inv.id,
     number: 0,
@@ -148,6 +147,13 @@ export async function manualInvoicePdf(inv: ManualInvoice): Promise<Uint8Array> 
     unit_price: Number(l.unit_price),
     quantity: Number(l.quantity),
   }));
+  return { order, items };
+}
+
+/** The invoice drawn with the same design as the website's (lib/invoice.ts). */
+export async function manualInvoicePdf(inv: ManualInvoice): Promise<Uint8Array> {
+  const [{ t, locale }, settings] = await Promise.all([translatorFor(inv.locale), getSettings()]);
+  const { order, items } = manualAsOrder(inv);
   return invoicePdf(order, items, settings, t, locale, { note: inv.note });
 }
 
